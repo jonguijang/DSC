@@ -178,7 +178,7 @@ const smoothVerticalSlider = {
         });
       }
     }));
-    this.items = flat.length ? flat.slice(0, 20) : DEFAULT_SLIDES.slice();
+    this.items = flat.length ? flat.slice(0, 96) : DEFAULT_SLIDES.slice();
     this.index = 0;
     this.preloadedCache.clear();
     this.renderImmediate();
