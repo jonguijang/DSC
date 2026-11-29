@@ -26,7 +26,12 @@ import { WeeklyDutyModule } from './modules/WeeklyDutyModule.js';
 import { DarakbangModule } from './modules/DarakbangModule.js';
 import { OfferingsModule } from './modules/OfferingsModule.js';
 import { BookRequestModule } from './modules/BookRequestModule.js';
-import { AttendanceModule, validateAttendanceDateAndService } from './modules/AttendanceModule.js';
+import {
+  AttendanceModule,
+  validateAttendanceDateAndService,
+  filterAttendanceRecords,
+  resetAttendanceSearch
+} from './modules/AttendanceModule.js';
 import { TalentModule } from './modules/TalentModule.js';
 
 const SESSION_KEY = 'dsc_portal_session_v4';
@@ -719,14 +724,14 @@ async function openServiceById(id) {
   if (userLv < srv.minRole) { alert(`[${getRoleNameByLevel(srv.minRole)}] 등급(Lv.${srv.minRole}) 이상 이용 가능합니다.`); return; }
   if (srv.url && srv.url.startsWith('http')) { window.open(srv.url, '_blank'); return; }
 
-const modMap = {
-  weeklyDuty: WeeklyDutyModule,
-  darakbang: DarakbangModule,
-  offerings: OfferingsModule,
-  bookRequest: BookRequestModule,
-  attendance: AttendanceModule,
-  talent: TalentModule
-};
+  const modMap = {
+    weeklyDuty: WeeklyDutyModule,
+    darakbang: DarakbangModule,
+    offerings: OfferingsModule,
+    bookRequest: BookRequestModule,
+    attendance: AttendanceModule,
+    talent: TalentModule
+  };
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
   document.getElementById('modal-icon').textContent = srv.icon;
@@ -1093,6 +1098,8 @@ Object.assign(window, {
   handleAuthClick,
   handleExtendSession,
   handleAttendanceSubmit,
+  filterAttendanceRecords,
+  resetAttendanceSearch,
   stepGallerySlide: d => smoothVerticalSlider.step(d),
   setGalleryDirection: d => smoothVerticalSlider.setDirection(d),
   syncWorshipTypeByDate: dateStr => {
@@ -1214,3 +1221,11 @@ window.closeDscAccountGuideModal = function () {
   const modal = document.getElementById('dsc-account-guide-modal');
   if (modal) modal.remove();
 };
+```[cite: 15]
+
+### 반영 사항
+
+* `./modules/AttendanceModule.js`에서 `filterAttendanceRecords`, `resetAttendanceSearch`를 불러오도록 수정했습니다[cite: 15].
+* `Object.assign(window, { ... })` 블록 안에 `filterAttendanceRecords`와 `resetAttendanceSearch`를 함께 등록했습니다[cite: 15].
+
+반영 후 브라우저에서 출석현황을 열어 검색과 초기화가 오류 없이 동작하는지 확인해 보세요.
