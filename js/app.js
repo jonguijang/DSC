@@ -1221,11 +1221,3 @@ window.closeDscAccountGuideModal = function () {
   const modal = document.getElementById('dsc-account-guide-modal');
   if (modal) modal.remove();
 };
-```[cite: 15]
-
-### 반영 사항
-
-* `./modules/AttendanceModule.js`에서 `filterAttendanceRecords`, `resetAttendanceSearch`를 불러오도록 수정했습니다[cite: 15].
-* `Object.assign(window, { ... })` 블록 안에 `filterAttendanceRecords`와 `resetAttendanceSearch`를 함께 등록했습니다[cite: 15].
-
-반영 후 브라우저에서 출석현황을 열어 검색과 초기화가 오류 없이 동작하는지 확인해 보세요.
