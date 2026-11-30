@@ -505,50 +505,51 @@ export async function openNoticesModal(state, initialNoticeId = '') {
 }
 
 export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
-  // 매주 안식일(토요일) 주차 기준 담당표
+  // 매주 안식일(토요일) 주차 기준 금주봉사담당자 목록
   const d = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
   const day = d.getDay(); // 0:일 ~ 6:토
-  // 이번 주 토요일(안식일) 날짜 계산
   const diffToSat = 6 - day;
   const thisSat = new Date(d);
   thisSat.setDate(d.getDate() + diffToSat);
 
-  const nextSat = new Date(thisSat);
-  nextSat.setDate(thisSat.getDate() + 7);
-
-  const fmt = dt => `${dt.getMonth() + 1}/${dt.getDate()}(토)`;
+  const sabbathShort = `${thisSat.getMonth() + 1}/${thisSat.getDate()}(안)`;
 
   const sheetDuty = Array.isArray(hubCache?.weeklySabbathDuty) ? hubCache.weeklySabbathDuty : [];
   if (sheetDuty.length) {
-    return sheetDuty.map(item => ({
-      sabbathLabel: item.sabbathLabel || fmt(thisSat),
-      roleTitle: item.roleTitle || '안식일 담당',
-      assignee: item.assignee || '담당 미정'
-    }));
+    return {
+      sabbathLabel: sabbathShort,
+      items: sheetDuty.map(item => ({
+        roleTitle: item.roleTitle || '봉사담당',
+        assignee: item.assignee || '담당 미정'
+      }))
+    };
   }
 
-  return [
-    {
-      sabbathLabel: `이번 주 ${fmt(thisSat)}`,
-      roleTitle: '안식일학교(인도/기도/설교특창/눈높이)',
-      assignee: '정미순 · 서현미 · 서한민 · 윤선근'
-    },
-    {
-      sabbathLabel: `이번 주 ${fmt(thisSat)}`,
-      roleTitle: '시무봉사 / 시무집사',
-      assignee: '유상필 / 이양순·황명순'
-    },
-    {
-      sabbathLabel: `이번 주 ${fmt(thisSat)}`,
-      roleTitle: '설거지당번 / 식사당번',
-      assignee: '강희철·윤선근 / 구은정·정미순'
-    },
-    {
-      sabbathLabel: `다음 주 ${fmt(nextSat)}`,
-      roleTitle: '설거지당번 / 식사당번',
-      assignee: '홍종일·홍광민·강상원 / 서현미·서현정·유시온'
-    }
-  ];
+  return {
+    sabbathLabel: sabbathShort,
+    items: [
+      {
+        roleTitle: '안교',
+        assignee: '인도:정미순  / 기도 : 서현미'
+      },
+      {
+        roleTitle: '설교',
+        assignee: '특창:서한민  / 눈높이 :윤선근'
+      },
+      {
+        roleTitle: '시무',
+        assignee: '시무봉사 : 유상필  / 시무집사 : 이양순,황명순'
+      },
+      {
+        roleTitle: '식사당번',
+        assignee: '구은정,정미순'
+      },
+      {
+        roleTitle: '설거지당번',
+        assignee: '강희철.윤선근'
+      }
+    ]
+  };
 }
 
 export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
@@ -573,8 +574,8 @@ export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
 
 export function renderHubThreeItemsView(el, state) {
   const notices = getNoticesPreviewList(state.hubCache);
-  const duties = getWeeklySabbathDutyList(state.hubCache);
   const events = Array.isArray(state.hubCache?.events) ? state.hubCache.events.slice(0, 4) : [];
+  const dutyData = getWeeklySabbathDutyList(state.hubCache);
 
   window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId || '';
 
@@ -597,7 +598,7 @@ export function renderHubThreeItemsView(el, state) {
     </div>
 
     <div class="space-y-3">
-      <!-- 1번째 가로 둥근 카드: 공지사항 (제목 리스트 -> 클릭 시 본문 펼침 / 닫기 시 리스트 복귀) -->
+      <!-- 1. 공지사항 -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('notice')" class="flex items-center gap-2 text-left min-w-0">
@@ -656,31 +657,7 @@ export function renderHubThreeItemsView(el, state) {
         </div>
       </div>
 
-      <!-- 2번째 가로 둥근 카드: 주간예배담당표 (매주 안식일/토요일 기준) -->
-      <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <button type="button" onclick="focusHub3Section('duty')" class="flex items-center gap-2 text-left min-w-0">
-            <span class="text-base">📋</span>
-            <span class="font-bold text-sm text-navy dark:text-gold truncate">주간예배담당표</span>
-            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">주차별 매주 안식일(토요일) 기준</span>
-          </button>
-          <button type="button" onclick="focusHub3Section('duty')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
-            담당표 열기 →
-          </button>
-        </div>
-        <div class="space-y-1.5 text-xs">
-          ${duties.map(d => `
-            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <span class="font-bold text-navy dark:text-white">${escapeHtmlAttr(d.roleTitle)}</span>
-                <span class="text-gray-600 dark:text-slate-300 ml-2">${escapeHtmlAttr(d.assignee)}</span>
-              </div>
-              <span class="text-[11px] font-semibold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(d.sabbathLabel)}</span>
-            </div>`).join('')}
-        </div>
-      </div>
-
-      <!-- 3번째 가로 둥근 카드: 다산교회일정(스케줄) -->
+      <!-- 2. 다산교회일정(스케줄) -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('schedule')" class="flex items-center gap-2 text-left min-w-0">
@@ -710,6 +687,26 @@ export function renderHubThreeItemsView(el, state) {
               <span class="font-bold text-navy dark:text-white">금요저녁예배</span>
               <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 금요일</span>
             </div>`}
+        </div>
+      </div>
+
+      <!-- 3. 금주봉사담당자 -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" onclick="focusHub3Section('duty')" class="flex items-center gap-2 text-left min-w-0">
+            <span class="text-base">📋</span>
+            <span class="font-bold text-sm text-navy dark:text-gold truncate">금주봉사담당자 : ${escapeHtmlAttr(dutyData.sabbathLabel)}</span>
+          </button>
+          <button type="button" onclick="focusHub3Section('duty')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
+            담당표 열기 →
+          </button>
+        </div>
+        <div class="space-y-1.5 text-xs">
+          ${dutyData.items.map(item => `
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center gap-2">
+              <span class="font-bold text-navy dark:text-gold shrink-0">${escapeHtmlAttr(item.roleTitle)}</span>
+              <span class="text-gray-700 dark:text-slate-200 break-words">${escapeHtmlAttr(item.assignee)}</span>
+            </div>`).join('')}
         </div>
       </div>
     </div>`;
