@@ -42,6 +42,7 @@ const ALBUM_BGM_VIDEO_ID = 'aWzWjHUfpvU';
 const SESSION_MS = 10 * 60 * 1000;
 let sessionTimerHandle = null;
 let allMenuExpanded = false; // 기본값: false (기본 화면에는 업무별 전체 메뉴 숨김)
+let myTabSubMode = 'favorites'; // 'favorites' | 'hub3' (우측 하단 즐겨찾기메뉴 재클릭 토글 상태)
 let gisInitialized = false;
 
 function saveSession(role, profile = null, idToken = '') {
@@ -465,6 +466,15 @@ function switchBottomTab(tab) {
     allMenuExpanded = false;
   }
 
+  // 우측 하단 [즐겨찾기메뉴('my')] 탭 클릭 시 토글
+  if (tab === 'my') {
+    if (state.currentTab === 'my') {
+      myTabSubMode = myTabSubMode === 'favorites' ? 'hub3' : 'favorites';
+    } else {
+      myTabSubMode = 'favorites';
+    }
+  }
+
   state.currentTab = tab;
   ['all', 'worship', 'my'].forEach(t => {
     const el = document.getElementById('tab-view-' + t);
@@ -512,11 +522,174 @@ function renderWorshipTab() {
     </div>`;
 }
 
-// [즐겨찾기메뉴]
+function setMyTabSubMode(mode) {
+  myTabSubMode = mode === 'hub3' ? 'hub3' : 'favorites';
+  state.currentTab = 'my';
+  renderMyTab();
+}
+
+async function openNoticesModal() {
+  const modal = document.getElementById('service-modal');
+  const body = document.getElementById('modal-body');
+  document.getElementById('modal-icon').textContent = '📢';
+  document.getElementById('modal-title').textContent = '공지사항';
+  document.getElementById('modal-subtitle').textContent = '교회 주요 공지 및 주보·안내';
+  body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ 공지사항을 불러오는 중...</div>`;
+  modal.classList.remove('hidden');
+
+  const notices = [];
+  if (state.currentIdToken) {
+    try {
+      const res = await callApi('querySheet', { sheetName: 'Site_Contents' });
+      if (res && res.ok && Array.isArray(res.rows)) {
+        res.rows.forEach(r => {
+          const title = r['제목'] || r['Title'] || r['Content_Key'] || r['구분'] || '';
+          const content = r['내용'] || r['Content'] || r['설명'] || r['값'] || '';
+          if (title || content) {
+            notices.push({
+              title: String(title || '공지'),
+              meta: String(r['등록일'] || r['일자'] || r['수정일'] || '안내'),
+              content: String(content || '')
+            });
+          }
+        });
+      }
+    } catch (e) {}
+  }
+
+  (state.hubCache?.bulletins || []).forEach(b => {
+    notices.push({
+      title: b.name || '예배주보',
+      meta: b.updated ? String(b.updated).slice(0, 10) : '주보',
+      content: b.url ? `<a href="${b.url}" target="_blank" rel="noopener noreferrer" class="text-navy dark:text-gold underline font-semibold">주보 열기 →</a>` : ''
+    });
+  });
+
+  if (!notices.length) {
+    notices.push(
+      { title: '안식일학교 및 대예배 안내', meta: '매주 토요일', content: '안식일학교 09:30 / 대예배 10:00 · 다산교회 본당' },
+      { title: '화요·금요 저녁예배 안내', meta: '매주 화·금 19:30', content: '말씀과 중보기도 모임에 성도 여러분의 많은 참여 바랍니다.' }
+    );
+  }
+
+  body.innerHTML = `<div class="space-y-2.5">` + notices.slice(0, 12).map(n => `
+    <div class="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-skyBg/60 dark:bg-slate-800/70 space-y-1">
+      <div class="flex items-center justify-between gap-2">
+        <div class="font-bold text-xs text-navy dark:text-gold">${n.title}</div>
+        <span class="text-[10px] text-gray-400 shrink-0">${n.meta}</span>
+      </div>
+      <div class="text-xs text-gray-700 dark:text-slate-200 whitespace-pre-line">${n.content}</div>
+    </div>
+  `).join('') + `</div>`;
+}
+
+async function refreshScheduleInMyTab() {
+  if (state.currentIdToken) {
+    try {
+      const res = await callApi('getCalendarEvents', { days: 14 });
+      if (res && res.ok && Array.isArray(res.events)) {
+        state.hubCache.events = res.events;
+      }
+    } catch (e) {}
+  }
+  renderMyTab();
+  showToast('📅 다산교회 일정을 갱신했습니다.');
+}
+
+function renderScheduleSectionHtml() {
+  const events = Array.isArray(state.hubCache?.events) ? state.hubCache.events : [];
+  const listHtml = events.length
+    ? events.slice(0, 8).map(ev => {
+        const dt = ev.start ? new Date(ev.start) : null;
+        const whenStr = dt && !isNaN(dt.getTime())
+          ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+          : '';
+        return `
+          <div class="p-2.5 rounded-xl bg-skyBg/70 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-bold text-navy dark:text-white truncate">${ev.title || '교회 일정'}</div>
+              ${ev.location ? `<div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">${ev.location}</div>` : ''}
+            </div>
+            ${whenStr ? `<span class="text-[11px] font-mono text-amber-700 dark:text-gold shrink-0">${whenStr}</span>` : ''}
+          </div>`;
+      }).join('')
+    : `<div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 text-xs text-gray-500 dark:text-slate-400">등록된 다가오는 일정이 없습니다.</div>`;
+
+  return `
+    <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="font-bold text-xs text-navy dark:text-gold">🗓️ 다산교회일정(스케줄)</div>
+        <button type="button" onclick="refreshScheduleInMyTab()"
+          class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
+          ↻ 일정 새로고침
+        </button>
+      </div>
+      <div class="space-y-1.5">${listHtml}</div>
+    </div>`;
+}
+
+function renderHubThreeItemsView(el, userLv) {
+  el.innerHTML = `
+    <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="font-bold text-sm text-navy dark:text-white">📌 교회 주요 안내 (토글 화면)</h2>
+          <p class="text-[11px] text-gray-500 dark:text-slate-400">하단 [즐겨찾기메뉴]를 한 번 더 누르면 즐겨찾기메뉴로 돌아갑니다</p>
+        </div>
+        <button type="button" onclick="setMyTabSubMode('favorites')"
+          class="px-2.5 py-1 rounded-lg bg-skyBg dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold border border-gray-200 dark:border-slate-700 shrink-0">
+          ⭐ 즐겨찾기보기
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <button type="button" onclick="openNoticesModal()"
+          class="p-3.5 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition">
+          <div class="text-base">📢</div>
+          <div class="font-bold text-xs text-navy dark:text-white mt-1">공지사항</div>
+          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">주요 공지 및 주보 안내</div>
+        </button>
+
+        <button type="button" onclick="openServiceById('PGM_SVC_DUTY')"
+          class="p-3.5 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition">
+          <div class="text-base">📋</div>
+          <div class="font-bold text-xs text-navy dark:text-white mt-1">주간예배담당표</div>
+          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">안식일·화요·금요 순서자 안내</div>
+        </button>
+
+        <button type="button" onclick="refreshScheduleInMyTab()"
+          class="p-3.5 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition">
+          <div class="text-base">🗓️</div>
+          <div class="font-bold text-xs text-navy dark:text-white mt-1">다산교회일정(스케줄)</div>
+          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">예배 및 주요 교회 일정</div>
+        </button>
+      </div>
+    </div>
+
+    ${renderScheduleSectionHtml()}
+
+    <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2">
+      <div class="font-bold text-xs text-navy dark:text-white">🎭 5단계 권한 시연 (현재: Lv.${userLv} ${state.currentRole})</div>
+      <div class="grid grid-cols-1 gap-1.5">
+        ${ROLE_DEFS.map(r => `<button type="button" onclick="changePreviewRole('${r.key}')"
+          class="flex justify-between px-3 py-2 rounded-xl border text-xs font-bold ${state.currentRole === r.key ? 'bg-navy text-white border-navy dark:bg-gold dark:text-navyDark' : 'bg-skyBg/60 dark:bg-slate-800 border-gray-200 dark:border-slate-700'}">
+          <span>${r.label}</span><span>${state.currentRole === r.key ? '● 현재' : '전환'}</span>
+        </button>`).join('')}
+      </div>
+    </div>`;
+}
+
+// [즐겨찾기메뉴] (첫 클릭: 즐겨찾기메뉴 / 재클릭 토글: 공지사항·주간예배담당표·다산교회일정(스케줄))
 function renderMyTab() {
   const el = document.getElementById('tab-view-my');
   if (!el) return;
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
+
+  if (myTabSubMode === 'hub3') {
+    renderHubThreeItemsView(el, userLv);
+    return;
+  }
+
   const favIds = getQuickFavorites();
   const favServices = SERVICES.filter(s => favIds.includes(s.id) && (s.active || userLv >= 5));
 
@@ -525,7 +698,7 @@ function renderMyTab() {
       <div class="flex items-center justify-between">
         <div>
           <h2 class="font-bold text-sm text-navy dark:text-white">⭐ 즐겨찾기메뉴</h2>
-          <p class="text-[11px] text-gray-500 dark:text-slate-400">자주 쓰는 메뉴를 빠르게 실행하세요</p>
+          <p class="text-[11px] text-gray-500 dark:text-slate-400">자주 쓰는 메뉴를 빠르게 실행하세요 · 한 번 더 누르면 공지/담당표/일정 전환</p>
         </div>
         <button type="button" onclick="handleAuthClick()" class="bg-navy dark:bg-gold text-white dark:text-navyDark text-xs font-bold px-3 py-1.5 rounded-xl">
           ${userLv >= 2 ? '로그아웃' : '로그인'}
@@ -1083,6 +1256,9 @@ Object.assign(window, {
   toggleAllMenuExpanded,
   resetToHomeView,
   toggleQuickFavorite,
+  setMyTabSubMode,
+  openNoticesModal,
+  refreshScheduleInMyTab,
   toggleAlbumBgm,
   openWorshipReserveForm,
   handleWorshipReserveSubmit,
