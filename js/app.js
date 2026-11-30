@@ -845,6 +845,14 @@ Object.assign(window, {
   toggleQuickFavorite,
   setMyTabSubMode,
   focusHub3Section,
+  toggleHubNoticeDetail: id => {
+    window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId === id ? '' : id;
+    renderMyTab();
+  },
+  closeHubNoticeDetail: () => {
+    window.__dscHubExpandedNoticeId = '';
+    renderMyTab();
+  },
   openNoticesModal: () => openNoticesModal(state),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
   toggleAlbumBgm: () => toggleAlbumBgm(showToast),

@@ -267,90 +267,316 @@ export function bindVerticalSwipe() {
   }, { passive: true });
 }
 
-export function getNoticesPreviewList(hubCache) {
-  const list = [];
-  (hubCache?.bulletins || []).forEach(b => {
-    list.push({
-      title: b.name || '예배주보',
-      meta: b.updated ? String(b.updated).slice(0, 10) : '주보',
-      content: b.url || '교회 주보 및 안내 자료'
-    });
-  });
-  if (!list.length) {
-    list.push(
-      { title: '안식일학교 및 대예배 안내', meta: '매주 토요일', content: '안식일학교 09:30 / 대예배 10:00 · 다산교회 본당' },
-      { title: '화요·금요 저녁예배 안내', meta: '매주 화·금', content: '저녁 19:30 · 말씀과 중보기도 모임' }
-    );
+export function parseNoticeDateRange(rawRange) {
+  const txt = String(rawRange || '').trim();
+  if (!txt) return null;
+
+  // 지원 형식 예: "2026-12-10 ~ 2026-12-15", "12월10일~12월15일", "12.10 ~ 12.15", "2026/12/10-12/15"
+  const parts = txt.split(/~|–|—|−/).map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return null;
+
+  const parseOne = (token, fallbackYear = 2026) => {
+    const clean = token.replace(/\([^)]*\)/g, '').trim();
+
+    // YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD
+    let m = clean.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+    if (m) {
+      const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+      return new Date(y, mo, d);
+    }
+
+    // YYYY년 M월 D일
+    m = clean.match(/^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/);
+    if (m) {
+      const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+      return new Date(y, mo, d);
+    }
+
+    // M월 D일
+    m = clean.match(/^(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/);
+    if (m) {
+      const mo = Number(m[1]) - 1, d = Number(m[2]);
+      return new Date(fallbackYear, mo, d);
+    }
+
+    // MM.DD / MM-DD / MM/DD
+    m = clean.match(/^(\d{1,2})[./-](\d{1,2})$/);
+    if (m) {
+      const mo = Number(m[1]) - 1, d = Number(m[2]);
+      return new Date(fallbackYear, mo, d);
+    }
+
+    return null;
+  };
+
+  const now = new Date();
+  const defaultYear = now.getFullYear();
+  const startDt = parseOne(parts[0], defaultYear);
+  if (!startDt || isNaN(startDt.getTime())) return null;
+
+  let endDt = parts[1] ? parseOne(parts[1], startDt.getFullYear()) : new Date(startDt.getTime());
+  if (!endDt || isNaN(endDt.getTime())) endDt = new Date(startDt.getTime());
+
+  // 연말~연초 걸침 보정 (예: 12월 28일 ~ 1월 5일)
+  if (endDt < startDt && !/^\d{4}/.test(parts[1] || '')) {
+    endDt.setFullYear(startDt.getFullYear() + 1);
   }
-  return list.slice(0, 4);
+
+  const startDay = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate(), 0, 0, 0, 0);
+  const endDay = new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate(), 23, 59, 59, 999);
+  return { startDay, endDay, label: txt };
 }
 
-export async function openNoticesModal(state) {
+export function isNoticeActiveToday(rawRange, refDate = new Date()) {
+  const range = parseNoticeDateRange(rawRange);
+  // 노출기간이 비어 있으면 상시 노출로 처리
+  if (!range) return true;
+  const t = refDate.getTime();
+  return t >= range.startDay.getTime() && t <= range.endDay.getTime();
+}
+
+function normalizeSiteNoticeRow(r) {
+  const category = String(r['구분'] || r['Category'] || r['Type'] || '').trim();
+  const visibleFlag = String(r['노출여부'] || r['Visible'] || 'Y').trim().toUpperCase();
+  if (category && category !== '공지사항' && category !== '공지') return null;
+  if (visibleFlag === 'N' || visibleFlag === 'NO' || visibleFlag === 'FALSE' || visibleFlag === '0') return null;
+
+  const period = String(
+    r['노출기간'] || r['노출범위'] || r['기간'] || r['게시기간'] || r['노출일'] || r['성경구절_출처'] || ''
+  ).trim();
+
+  if (!isNoticeActiveToday(period)) return null;
+
+  const title = String(r['제목'] || r['Title'] || r['Content_Key'] || '공지사항').trim();
+  const body = String(r['본문내용'] || r['내용'] || r['Content'] || r['설명'] || '').trim();
+  const linkUrl = String(r['연결URL'] || r['URL'] || r['링크'] || '').trim();
+  const updated = String(r['수정일시'] || r['등록일'] || r['일자'] || '').trim();
+
+  return {
+    id: String(r['Content_Key'] || title).trim(),
+    title,
+    body: body || (linkUrl ? `관련 링크: ${linkUrl}` : '상세 안내가 등록되었습니다.'),
+    linkUrl,
+    period,
+    meta: period || (updated ? updated.slice(0, 10) : '공지')
+  };
+}
+
+export function getNoticesPreviewList(hubCache) {
+  const list = [];
+  const siteRows = Array.isArray(hubCache?.siteContents) ? hubCache.siteContents : [];
+  siteRows.forEach(r => {
+    const item = normalizeSiteNoticeRow(r);
+    if (item) list.push(item);
+  });
+
+  if (!list.length) {
+    (hubCache?.bulletins || []).forEach((b, i) => {
+      list.push({
+        id: `bulletin-${i}`,
+        title: b.name || '예배주보',
+        body: b.url || '교회 주보 및 안내 자료입니다.',
+        linkUrl: b.url && String(b.url).startsWith('http') ? String(b.url) : '',
+        period: '',
+        meta: b.updated ? String(b.updated).slice(0, 10) : '주보'
+      });
+    });
+  }
+
+  if (!list.length) {
+    list.push(
+      {
+        id: 'default-1',
+        title: '안식일학교 및 대예배 안내',
+        body: '안식일학교 09:30 / 대예배 10:00 · 다산교회 본당에서 함께 예배드립니다.',
+        linkUrl: '',
+        period: '',
+        meta: '매주 토요일'
+      },
+      {
+        id: 'default-2',
+        title: '화요·금요 저녁예배 안내',
+        body: '매주 화·금 저녁 19:30 · 말씀과 중보기도 모임으로 함께합니다.',
+        linkUrl: '',
+        period: '',
+        meta: '매주 화·금'
+      }
+    );
+  }
+
+  return list;
+}
+
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export async function openNoticesModal(state, initialNoticeId = '') {
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
   document.getElementById('modal-icon').textContent = '📢';
   document.getElementById('modal-title').textContent = '공지사항';
-  document.getElementById('modal-subtitle').textContent = '교회 주요 공지 및 주보·안내';
+  document.getElementById('modal-subtitle').textContent = '제목을 누르면 본문내용이 열리고, 닫기를 누르면 목록으로 돌아갑니다';
   body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ 공지사항을 불러오는 중...</div>`;
   modal.classList.remove('hidden');
 
-  const notices = [];
   if (state.currentIdToken) {
     try {
       const res = await callApi('querySheet', { sheetName: 'Site_Contents' });
       if (res && res.ok && Array.isArray(res.rows)) {
-        res.rows.forEach(r => {
-          const title = r['제목'] || r['Title'] || r['Content_Key'] || r['구분'] || '';
-          const content = r['내용'] || r['Content'] || r['설명'] || r['값'] || '';
-          if (title || content) {
-            notices.push({
-              title: String(title || '공지'),
-              meta: String(r['등록일'] || r['일자'] || r['수정일'] || '안내'),
-              content: String(content || '')
-            });
-          }
-        });
+        state.hubCache = state.hubCache || {};
+        state.hubCache.siteContents = res.rows;
       }
     } catch (e) {}
   }
 
-  getNoticesPreviewList(state.hubCache).forEach(n => {
-    notices.push({
-      title: n.title,
-      meta: n.meta,
-      content: n.content.startsWith('http')
-        ? `<a href="${n.content}" target="_blank" rel="noopener noreferrer" class="text-navy dark:text-gold underline font-semibold">주보 열기 →</a>`
-        : n.content
-    });
-  });
+  const notices = getNoticesPreviewList(state.hubCache);
+  window.__dscActiveNotices = notices;
+  window.__dscModalNoticeDetailId = initialNoticeId || '';
 
-  body.innerHTML = `<div class="space-y-2.5">` + notices.slice(0, 12).map(n => `
-    <div class="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-skyBg/60 dark:bg-slate-800/70 space-y-1">
-      <div class="flex items-center justify-between gap-2">
-        <div class="font-bold text-xs text-navy dark:text-gold">${n.title}</div>
-        <span class="text-[10px] text-gray-400 shrink-0">${n.meta}</span>
-      </div>
-      <div class="text-xs text-gray-700 dark:text-slate-200 whitespace-pre-line">${n.content}</div>
-    </div>
-  `).join('') + `</div>`;
+  const renderModalContent = () => {
+    const selectedId = window.__dscModalNoticeDetailId;
+    if (selectedId) {
+      const item = notices.find(n => n.id === selectedId);
+      if (item) {
+        const bodyHtml = item.body
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n/g, '<br>');
+        body.innerHTML = `
+          <div class="p-4 rounded-2xl border border-gray-200 dark:border-slate-700 bg-skyBg/60 dark:bg-slate-800/80 space-y-3">
+            <div class="flex items-start justify-between gap-2 border-b border-gray-200/80 dark:border-slate-700 pb-2.5">
+              <div class="space-y-1">
+                <div class="font-bold text-sm text-navy dark:text-gold">${escapeHtmlAttr(item.title)}</div>
+                <div class="text-[11px] text-gray-500 dark:text-slate-400">${escapeHtmlAttr(item.meta)}</div>
+              </div>
+              <button type="button" onclick="closeNoticeDetailInModal()"
+                class="px-2.5 py-1 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-xs font-bold shrink-0">
+                ✕ 닫기
+              </button>
+            </div>
+            <div class="text-xs leading-relaxed text-gray-700 dark:text-slate-200">${bodyHtml}</div>
+            ${item.linkUrl ? `
+              <div class="pt-1">
+                <a href="${escapeHtmlAttr(item.linkUrl)}" target="_blank" rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 text-xs font-bold text-navy dark:text-gold underline">
+                  바로가기 링크 열기 →
+                </a>
+              </div>` : ''}
+            <div class="pt-2 flex justify-end">
+              <button type="button" onclick="closeNoticeDetailInModal()"
+                class="px-3 py-1.5 rounded-xl border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white">
+                목록으로 돌아가기
+              </button>
+            </div>
+          </div>`;
+        return;
+      }
+    }
+
+    body.innerHTML = `
+      <div class="space-y-2">
+        ${notices.length ? notices.map(n => `
+          <button type="button" onclick="openNoticeDetailInModal('${escapeHtmlAttr(n.id)}')"
+            class="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800/70 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-left transition">
+            <span class="font-bold text-xs text-navy dark:text-white truncate">${escapeHtmlAttr(n.title)}</span>
+            <span class="text-[10px] text-gray-400 shrink-0">${escapeHtmlAttr(n.meta)}</span>
+          </button>`).join('')
+        : `<div class="p-4 rounded-xl bg-gray-50 dark:bg-slate-800 text-center text-xs text-gray-500">현재 노출 기간에 해당하는 공지사항이 없습니다.</div>`}
+      </div>`;
+  };
+
+  window.openNoticeDetailInModal = id => {
+    window.__dscModalNoticeDetailId = id;
+    renderModalContent();
+  };
+
+  window.closeNoticeDetailInModal = () => {
+    window.__dscModalNoticeDetailId = '';
+    renderModalContent();
+  };
+
+  renderModalContent();
+}
+
+export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
+  // 매주 안식일(토요일) 주차 기준 담당표
+  const d = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
+  const day = d.getDay(); // 0:일 ~ 6:토
+  // 이번 주 토요일(안식일) 날짜 계산
+  const diffToSat = 6 - day;
+  const thisSat = new Date(d);
+  thisSat.setDate(d.getDate() + diffToSat);
+
+  const nextSat = new Date(thisSat);
+  nextSat.setDate(thisSat.getDate() + 7);
+
+  const fmt = dt => `${dt.getMonth() + 1}/${dt.getDate()}(토)`;
+
+  const sheetDuty = Array.isArray(hubCache?.weeklySabbathDuty) ? hubCache.weeklySabbathDuty : [];
+  if (sheetDuty.length) {
+    return sheetDuty.map(item => ({
+      sabbathLabel: item.sabbathLabel || fmt(thisSat),
+      roleTitle: item.roleTitle || '안식일 담당',
+      assignee: item.assignee || '담당 미정'
+    }));
+  }
+
+  return [
+    {
+      sabbathLabel: `이번 주 ${fmt(thisSat)}`,
+      roleTitle: '안식일학교(인도/기도/설교특창/눈높이)',
+      assignee: '정미순 · 서현미 · 서한민 · 윤선근'
+    },
+    {
+      sabbathLabel: `이번 주 ${fmt(thisSat)}`,
+      roleTitle: '시무봉사 / 시무집사',
+      assignee: '유상필 / 이양순·황명순'
+    },
+    {
+      sabbathLabel: `이번 주 ${fmt(thisSat)}`,
+      roleTitle: '설거지당번 / 식사당번',
+      assignee: '강희철·윤선근 / 구은정·정미순'
+    },
+    {
+      sabbathLabel: `다음 주 ${fmt(nextSat)}`,
+      roleTitle: '설거지당번 / 식사당번',
+      assignee: '홍종일·홍광민·강상원 / 서현미·서현정·유시온'
+    }
+  ];
 }
 
 export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
   if (state.currentIdToken) {
     try {
-      const res = await callApi('getCalendarEvents', { days: 14 });
-      if (res && res.ok && Array.isArray(res.events)) {
-        state.hubCache.events = res.events;
+      const [calRes, siteRes] = await Promise.allSettled([
+        callApi('getCalendarEvents', { days: 14 }),
+        callApi('querySheet', { sheetName: 'Site_Contents' })
+      ]);
+      state.hubCache = state.hubCache || {};
+      if (calRes.status === 'fulfilled' && calRes.value?.ok && Array.isArray(calRes.value.events)) {
+        state.hubCache.events = calRes.value.events;
+      }
+      if (siteRes.status === 'fulfilled' && siteRes.value?.ok && Array.isArray(siteRes.value.rows)) {
+        state.hubCache.siteContents = siteRes.value.rows;
       }
     } catch (e) {}
   }
   renderMyTab();
-  if (showToast) showToast('📅 다산교회 일정을 갱신했습니다.');
+  if (showToast) showToast('📅 공지 및 다산교회 일정을 갱신했습니다.');
 }
 
 export function renderHubThreeItemsView(el, state) {
   const notices = getNoticesPreviewList(state.hubCache);
+  const duties = getWeeklySabbathDutyList(state.hubCache);
   const events = Array.isArray(state.hubCache?.events) ? state.hubCache.events.slice(0, 4) : [];
+
+  window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId || '';
 
   const formatEvDate = ev => {
     const dt = ev.start ? new Date(ev.start) : null;
@@ -371,55 +597,86 @@ export function renderHubThreeItemsView(el, state) {
     </div>
 
     <div class="space-y-3">
-      <!-- 1번째 가로 둥근 카드: 공지사항 -->
+      <!-- 1번째 가로 둥근 카드: 공지사항 (제목 리스트 -> 클릭 시 본문 펼침 / 닫기 시 리스트 복귀) -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('notice')" class="flex items-center gap-2 text-left min-w-0">
             <span class="text-base">📢</span>
             <span class="font-bold text-sm text-navy dark:text-gold truncate">공지사항</span>
-            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">주요 공지 및 주보</span>
+            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">노출기간 내 공지 · 제목 클릭 시 본문 보기</span>
           </button>
           <button type="button" onclick="focusHub3Section('notice')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
             전체보기 →
           </button>
         </div>
+
         <div class="space-y-1.5">
-          ${notices.map(n => `
-            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3 text-xs">
-              <div class="min-w-0 flex-1">
-                <span class="font-bold text-navy dark:text-white">${n.title}</span>
-                <span class="text-gray-500 dark:text-slate-400 ml-1.5">${n.content.startsWith('http') ? '주보 자료 확인' : n.content}</span>
-              </div>
-              <span class="text-[10px] text-gray-400 shrink-0">${n.meta}</span>
-            </div>`).join('')}
+          ${notices.length ? notices.map(n => {
+            const isOpen = window.__dscHubExpandedNoticeId === n.id;
+            const bodyText = String(n.body || '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/\n/g, '<br>');
+
+            if (isOpen) {
+              return `
+                <div class="p-3 rounded-xl bg-skyBg/80 dark:bg-slate-800 border border-navy/30 dark:border-gold/40 space-y-2 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <button type="button" onclick="toggleHubNoticeDetail('${escapeHtmlAttr(n.id)}')" class="font-bold text-navy dark:text-gold text-left">
+                      ${escapeHtmlAttr(n.title)}
+                    </button>
+                    <button type="button" onclick="closeHubNoticeDetail()"
+                      class="px-2 py-0.5 rounded-md bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
+                      닫기
+                    </button>
+                  </div>
+                  <div class="text-xs leading-relaxed text-gray-700 dark:text-slate-200">${bodyText}</div>
+                  ${n.linkUrl ? `
+                    <div>
+                      <a href="${escapeHtmlAttr(n.linkUrl)}" target="_blank" rel="noopener noreferrer"
+                        class="text-[11px] font-bold text-navy dark:text-gold underline">
+                        링크 열기 →
+                      </a>
+                    </div>` : ''}
+                  <div class="text-[10px] text-gray-400">${escapeHtmlAttr(n.meta)}</div>
+                </div>`;
+            }
+
+            return `
+              <button type="button" onclick="toggleHubNoticeDetail('${escapeHtmlAttr(n.id)}')"
+                class="w-full px-3 py-2 rounded-xl bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3 text-xs text-left transition">
+                <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(n.title)}</span>
+                <span class="text-[10px] text-gray-400 shrink-0">${escapeHtmlAttr(n.meta)}</span>
+              </button>`;
+          }).join('')
+          : `<div class="px-3 py-2.5 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 text-xs text-gray-500 dark:text-slate-400">
+               오늘 노출 기간에 해당하는 공지사항이 없습니다.
+             </div>`}
         </div>
       </div>
 
-      <!-- 2번째 가로 둥근 카드: 주간예배담당표 -->
+      <!-- 2번째 가로 둥근 카드: 주간예배담당표 (매주 안식일/토요일 기준) -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('duty')" class="flex items-center gap-2 text-left min-w-0">
             <span class="text-base">📋</span>
             <span class="font-bold text-sm text-navy dark:text-gold truncate">주간예배담당표</span>
-            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">안식일·화요·금요</span>
+            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">주차별 매주 안식일(토요일) 기준</span>
           </button>
           <button type="button" onclick="focusHub3Section('duty')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
             담당표 열기 →
           </button>
         </div>
         <div class="space-y-1.5 text-xs">
-          <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
-            <span class="font-bold text-navy dark:text-white">안식일예배</span>
-            <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 토요일 10:00</span>
-          </div>
-          <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
-            <span class="font-bold text-navy dark:text-white">화요기도·말씀예배</span>
-            <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 화요일 19:30</span>
-          </div>
-          <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
-            <span class="font-bold text-navy dark:text-white">금요저녁예배</span>
-            <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 금요일 19:30</span>
-          </div>
+          ${duties.map(d => `
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <span class="font-bold text-navy dark:text-white">${escapeHtmlAttr(d.roleTitle)}</span>
+                <span class="text-gray-600 dark:text-slate-300 ml-2">${escapeHtmlAttr(d.assignee)}</span>
+              </div>
+              <span class="text-[11px] font-semibold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(d.sabbathLabel)}</span>
+            </div>`).join('')}
         </div>
       </div>
 
@@ -438,7 +695,7 @@ export function renderHubThreeItemsView(el, state) {
         <div class="space-y-1.5">
           ${events.length ? events.map(ev => `
             <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3 text-xs">
-              <div class="font-bold text-navy dark:text-white truncate flex-1">${ev.title || '교회 일정'}</div>
+              <div class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.title || '교회 일정')}</div>
               <div class="text-[11px] font-semibold text-amber-700 dark:text-gold shrink-0">${formatEvDate(ev)}</div>
             </div>`).join('') : `
             <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
