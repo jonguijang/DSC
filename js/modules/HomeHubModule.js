@@ -359,101 +359,97 @@ export function renderHubThreeItemsView(el, state) {
   };
 
   el.innerHTML = `
-    <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <div>
-          <h2 class="font-bold text-sm text-navy dark:text-white">📌 교회 주요 안내</h2>
-          <p class="text-[11px] text-gray-500 dark:text-slate-400">즐겨찾기메뉴를 한 번 더 누르면 즐겨찾기메뉴로 돌아갑니다</p>
-        </div>
-        <button type="button" onclick="setMyTabSubMode('favorites')"
-          class="px-2.5 py-1 rounded-lg bg-skyBg dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold border border-gray-200 dark:border-slate-700 shrink-0">
-          ⭐ 즐겨찾기보기
-        </button>
+    <div class="bg-white dark:bg-slate-900 rounded-2xl px-4 py-3 shadow-sm border border-gray-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <h2 class="font-bold text-sm text-navy dark:text-white truncate">📌 교회 주요 안내</h2>
+        <p class="text-[11px] text-gray-500 dark:text-slate-400 truncate">즐겨찾기메뉴를 한 번 더 누르면 즐겨찾기메뉴로 돌아갑니다</p>
       </div>
-
-      <div class="grid grid-cols-3 gap-2.5">
-        <button type="button" onclick="focusHub3Section('notice')"
-          class="p-3 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition min-w-0">
-          <div class="text-base">📢</div>
-          <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">공지사항</div>
-          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 truncate">주요 공지 및 주보</div>
-        </button>
-
-        <button type="button" onclick="focusHub3Section('duty')"
-          class="p-3 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition min-w-0">
-          <div class="text-base">📋</div>
-          <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">주간예배담당표</div>
-          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 truncate">안식일·화요·금요</div>
-        </button>
-
-        <button type="button" onclick="focusHub3Section('schedule')"
-          class="p-3 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition min-w-0">
-          <div class="text-base">🗓️</div>
-          <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">다산교회일정(스케줄)</div>
-          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 truncate">예배 및 교회 일정</div>
-        </button>
-      </div>
+      <button type="button" onclick="setMyTabSubMode('favorites')"
+        class="px-2.5 py-1 rounded-lg bg-skyBg dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold border border-gray-200 dark:border-slate-700 shrink-0">
+        ⭐ 즐겨찾기보기
+      </button>
     </div>
 
     <div class="space-y-3">
+      <!-- 1번째 가로 둥근 카드: 공지사항 -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
-          <div class="font-bold text-xs text-navy dark:text-gold">📢 공지사항</div>
-          <button type="button" onclick="focusHub3Section('notice')" class="text-[11px] font-bold text-navy dark:text-gold">전체보기 →</button>
+          <button type="button" onclick="focusHub3Section('notice')" class="flex items-center gap-2 text-left min-w-0">
+            <span class="text-base">📢</span>
+            <span class="font-bold text-sm text-navy dark:text-gold truncate">공지사항</span>
+            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">주요 공지 및 주보</span>
+          </button>
+          <button type="button" onclick="focusHub3Section('notice')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
+            전체보기 →
+          </button>
         </div>
-        <div class="space-y-2">
+        <div class="space-y-1.5">
           ${notices.map(n => `
-            <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-start justify-between gap-3 text-xs">
-              <div class="min-w-0 flex-1 space-y-0.5">
-                <div class="font-bold text-navy dark:text-white break-words">${n.title}</div>
-                <div class="text-[11px] text-gray-600 dark:text-slate-300 break-words">${n.content.startsWith('http') ? '주보 자료 확인' : n.content}</div>
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3 text-xs">
+              <div class="min-w-0 flex-1">
+                <span class="font-bold text-navy dark:text-white">${n.title}</span>
+                <span class="text-gray-500 dark:text-slate-400 ml-1.5">${n.content.startsWith('http') ? '주보 자료 확인' : n.content}</span>
               </div>
               <span class="text-[10px] text-gray-400 shrink-0">${n.meta}</span>
             </div>`).join('')}
         </div>
       </div>
 
+      <!-- 2번째 가로 둥근 카드: 주간예배담당표 -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
-          <div class="font-bold text-xs text-navy dark:text-gold">📋 주간예배담당표</div>
-          <button type="button" onclick="focusHub3Section('duty')" class="text-[11px] font-bold text-navy dark:text-gold">담당표 열기 →</button>
+          <button type="button" onclick="focusHub3Section('duty')" class="flex items-center gap-2 text-left min-w-0">
+            <span class="text-base">📋</span>
+            <span class="font-bold text-sm text-navy dark:text-gold truncate">주간예배담당표</span>
+            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">안식일·화요·금요</span>
+          </button>
+          <button type="button" onclick="focusHub3Section('duty')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
+            담당표 열기 →
+          </button>
         </div>
-        <div class="space-y-2 text-xs">
-          <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
+        <div class="space-y-1.5 text-xs">
+          <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
             <span class="font-bold text-navy dark:text-white">안식일예배</span>
             <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 토요일 10:00</span>
           </div>
-          <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
+          <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
             <span class="font-bold text-navy dark:text-white">화요기도·말씀예배</span>
             <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 화요일 19:30</span>
           </div>
-          <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
+          <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
             <span class="font-bold text-navy dark:text-white">금요저녁예배</span>
             <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 금요일 19:30</span>
           </div>
         </div>
       </div>
 
+      <!-- 3번째 가로 둥근 카드: 다산교회일정(스케줄) -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
-          <div class="font-bold text-xs text-navy dark:text-gold">🗓️ 다산교회일정(스케줄)</div>
-          <button type="button" onclick="refreshScheduleInMyTab()" class="text-[11px] font-bold text-navy dark:text-gold">↻ 일정 새로고침</button>
+          <button type="button" onclick="focusHub3Section('schedule')" class="flex items-center gap-2 text-left min-w-0">
+            <span class="text-base">🗓️</span>
+            <span class="font-bold text-sm text-navy dark:text-gold truncate">다산교회일정(스케줄)</span>
+            <span class="text-[11px] text-gray-500 dark:text-slate-400 truncate">예배 및 교회 일정</span>
+          </button>
+          <button type="button" onclick="refreshScheduleInMyTab()" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
+            ↻ 새로고침
+          </button>
         </div>
-        <div class="space-y-2">
+        <div class="space-y-1.5">
           ${events.length ? events.map(ev => `
-            <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3 text-xs">
-              <div class="font-bold text-navy dark:text-white break-words flex-1">${ev.title || '교회 일정'}</div>
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-3 text-xs">
+              <div class="font-bold text-navy dark:text-white truncate flex-1">${ev.title || '교회 일정'}</div>
               <div class="text-[11px] font-semibold text-amber-700 dark:text-gold shrink-0">${formatEvDate(ev)}</div>
             </div>`).join('') : `
-            <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
               <span class="font-bold text-navy dark:text-white">안식일학교 및 대예배</span>
               <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 토요일</span>
             </div>
-            <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
               <span class="font-bold text-navy dark:text-white">화요기도·말씀예배</span>
               <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 화요일</span>
             </div>
-            <div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+            <div class="px-3 py-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
               <span class="font-bold text-navy dark:text-white">금요저녁예배</span>
               <span class="text-[11px] text-gray-500 dark:text-slate-400">매주 금요일</span>
             </div>`}
