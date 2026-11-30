@@ -1,37 +1,22 @@
+import { ROLE_DEFS, ROLE_LEVEL, SERVICES } from './core/config.js';
+import { state, initTheme, toggleTheme, renderWorshipOptionsHtml } from './core/state.js';
+import { fetchPublicHubData } from './core/api.js';
 import {
-  CONFIG,
-  ROLE_DEFS,
-  ROLE_LEVEL,
-  SERVICES,
-  normalizeRoleName,
-  getRoleNameByLevel
-} from './core/config.js';
+  extendSession,
+  restoreSavedSession,
+  syncSessionUI,
+  renderPersonalizedCardHtml,
+  clearSessionState,
+  setPreviewRole,
+  completeGoogleCredentialLogin,
+  triggerGoogleLoginPrompt,
+  openDscAccountGuideModal,
+  closeDscAccountGuideModal
+} from './core/sessionAuth.js';
 import {
-  state,
-  getViewMode,
-  sanitizeMemberName,
-  initTheme,
-  toggleTheme,
-  getDefaultWorshipByDate,
-  renderWorshipOptionsHtml
-} from './core/state.js';
-import {
-  callApi,
-  loadSmallGroupMaster,
-  resolveGroupByMemberName,
-  fetchPublicHubData
-} from './core/api.js';
-import { WeeklyDutyModule } from './modules/WeeklyDutyModule.js';
-import { DarakbangModule } from './modules/DarakbangModule.js';
-import { OfferingsModule } from './modules/OfferingsModule.js';
-import { BookRequestModule } from './modules/BookRequestModule.js';
-import {
-  AttendanceModule,
-  validateAttendanceDateAndService,
   filterAttendanceRecords,
   resetAttendanceSearch
 } from './modules/AttendanceModule.js';
-import { TalentModule } from './modules/TalentModule.js';
 import {
   smoothVerticalSlider,
   toggleAlbumBgm,
@@ -42,52 +27,26 @@ import {
   refreshScheduleInMyTab,
   renderHubThreeItemsView
 } from './modules/HomeHubModule.js';
+import {
+  closeServiceModal,
+  openWorshipReserveForm,
+  handleWorshipReserveSubmit,
+  handleTalentSubmit,
+  handlePrayerSubmit,
+  openServiceById,
+  openIdPasswordModal,
+  handlePublicIdResetSubmit,
+  openRoleDemoModal,
+  handleAttendanceSubmit
+} from './modules/ServiceLauncherModule.js';
 
-const SESSION_KEY = 'dsc_portal_session_v4';
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
 const HUB_CACHE_TTL_MS = 10 * 60 * 1000;
-const SESSION_MS = 10 * 60 * 1000;
-let sessionTimerHandle = null;
+
 let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
-let gisInitialized = false;
-
-function saveSession(role, profile = null, idToken = '') {
-  if (!role || role === '외부인') { localStorage.removeItem(SESSION_KEY); return; }
-  localStorage.setItem(SESSION_KEY, JSON.stringify({
-    role, profile, idToken, expiresAt: Date.now() + SESSION_MS
-  }));
-}
-
-function loadSession() {
-  try {
-    const d = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-    if (!d || Date.now() >= d.expiresAt) { localStorage.removeItem(SESSION_KEY); return null; }
-    return d;
-  } catch (e) { return null; }
-}
-
-function extendSession() {
-  const d = loadSession();
-  if (!d) return false;
-  d.expiresAt = Date.now() + SESSION_MS;
-  localStorage.setItem(SESSION_KEY, JSON.stringify(d));
-  return true;
-}
-
-function startSessionLoop(onTick, onExpire) {
-  if (sessionTimerHandle) clearInterval(sessionTimerHandle);
-  const tick = () => {
-    const d = loadSession();
-    if (!d) { clearInterval(sessionTimerHandle); onExpire(); return; }
-    const sec = Math.max(0, Math.floor((d.expiresAt - Date.now()) / 1000));
-    onTick(`${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`);
-    if (sec <= 0) { clearInterval(sessionTimerHandle); onExpire(); }
-  };
-  tick();
-  sessionTimerHandle = setInterval(tick, 1000);
-}
+let deferredPrompt = null;
 
 function showToast(msg) {
   const el = document.getElementById('portal-toast');
@@ -113,10 +72,7 @@ function readCachedHub() {
 
 function writeCachedHub(data) {
   try {
-    localStorage.setItem(HUB_CACHE_KEY, JSON.stringify({
-      savedAt: Date.now(),
-      data
-    }));
+    localStorage.setItem(HUB_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), data }));
   } catch (e) {}
 }
 
@@ -139,28 +95,7 @@ function toggleQuickFavorite(serviceId) {
 
 function renderPersonalizedCard() {
   const card = document.getElementById('personalized-card');
-  if (!card) return;
-  const userLv = ROLE_LEVEL[state.currentRole] || 1;
-  const p = state.currentUserProfile;
-  const real = Boolean(state.currentIdToken) && Boolean(p);
-
-  if (userLv < 2) {
-    card.innerHTML = `
-      <div class="bg-white dark:bg-slate-900 rounded-2xl px-3.5 py-2.5 shadow-sm border border-gray-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-        <span class="font-bold text-navy dark:text-white">나의 대시보드</span>
-        <span class="text-[11px] text-gray-500 dark:text-slate-400">Lv.1 외부인</span>
-      </div>`;
-    return;
-  }
-
-  card.innerHTML = `
-    <div class="bg-white dark:bg-slate-900 rounded-2xl px-3.5 py-2.5 shadow-sm border border-gray-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-      <div class="flex items-center gap-2 min-w-0">
-        <span class="font-bold text-navy dark:text-gold shrink-0">Lv.${userLv} ${state.currentRole}</span>
-        <span class="truncate text-gray-600 dark:text-slate-300">${real ? sanitizeMemberName(p.name) : '시연 모드'} · ${real ? (p.groupName || '미배정') : '겸손반'}</span>
-      </div>
-      <span class="font-bold text-emerald-700 dark:text-emerald-400 shrink-0">${real ? `${Number(p.talent || 0)}T` : '120T'}</span>
-    </div>`;
+  if (card) card.innerHTML = renderPersonalizedCardHtml();
 }
 
 function renderAllBusinessMenu() {
@@ -193,9 +128,7 @@ function applyAllTabMode() {
   const menuPanel = document.getElementById('all-business-menu');
   if (galleryPanel) galleryPanel.classList.toggle('hidden', allMenuExpanded);
   if (menuPanel) menuPanel.classList.toggle('hidden', !allMenuExpanded);
-  if (allMenuExpanded) {
-    renderAllBusinessMenu();
-  }
+  if (allMenuExpanded) renderAllBusinessMenu();
 }
 
 function toggleAllMenuExpanded(forceState = null) {
@@ -221,18 +154,10 @@ function resetToHomeView() {
 }
 
 function switchBottomTab(tab) {
-  if (tab === 'all') {
-    allMenuExpanded = state.currentTab === 'all' ? !allMenuExpanded : true;
-  } else {
-    allMenuExpanded = false;
-  }
-
+  allMenuExpanded = tab === 'all' ? (state.currentTab === 'all' ? !allMenuExpanded : true) : false;
   if (tab === 'my') {
-    myTabSubMode = state.currentTab === 'my'
-      ? (myTabSubMode === 'favorites' ? 'hub3' : 'favorites')
-      : 'favorites';
+    myTabSubMode = state.currentTab === 'my' ? (myTabSubMode === 'favorites' ? 'hub3' : 'favorites') : 'favorites';
   }
-
   state.currentTab = tab;
   ['all', 'worship', 'my'].forEach(t => {
     const el = document.getElementById('tab-view-' + t);
@@ -361,409 +286,29 @@ function renderMyTab() {
     </div>`;
 }
 
-function openWorshipReserveForm() {
-  const slots = getUpcomingWorshipSlots();
-  const modal = document.getElementById('service-modal');
-  document.getElementById('modal-icon').textContent = '🎟️';
-  document.getElementById('modal-title').textContent = '예배참석 사전예약';
-  document.getElementById('modal-subtitle').textContent = '예약 후 출석 시 달란트 1.5배 적립';
-  document.getElementById('modal-body').innerHTML = `
-    <form onsubmit="handleWorshipReserveSubmit(event)" class="space-y-3 text-xs">
-      <div>
-        <label class="block font-bold mb-1">대상 예배</label>
-        <select name="예배선택" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700">
-          ${slots.map(s => `<option value="${s.dateStr}|${s.name}">${s.name} (${s.dateStr}) ${s.isOpen ? '· 예약가능' : ''}</option>`).join('')}
-        </select>
-      </div>
-      <div class="grid grid-cols-2 gap-2">
-        <div>
-          <label class="block font-bold mb-1">참석 구분</label>
-          <select name="참석유형" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700">
-            <option value="대면">대면</option><option value="온라인">온라인</option>
-          </select>
-        </div>
-        <div>
-          <label class="block font-bold mb-1">동반 인원</label>
-          <input type="number" name="동반인원" min="0" max="10" value="0" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-      </div>
-      <button type="submit" class="w-full py-2.5 rounded-xl bg-navy dark:bg-gold text-white dark:text-navyDark font-bold">예약 신청하기</button>
-    </form>`;
-  modal.classList.remove('hidden');
-}
-
-async function handleWorshipReserveSubmit(e) {
-  e.preventDefault();
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  const [dateStr, serviceName] = String(fd['예배선택'] || '').split('|');
-  if (!state.currentIdToken) {
-    showToast(`✅ [시연] ${serviceName}(${dateStr}) 예약 완료`);
-    closeServiceModal();
-    return;
-  }
-  const res = await callApi('insertRow', {
-    sheetName: 'Worship_Reservations',
-    record: { '예배일자': dateStr, '예배구분': serviceName, '참석유형': fd['참석유형'], '동반인원': Number(fd['동반인원'] || 0), '달란트배율': 1.5, '상태': '예약완료' }
-  });
-  if (res && res.ok) { showToast('✅ 예배참석예약이 등록되었습니다.'); closeServiceModal(); }
-  else alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
-}
-
-async function renderSheetHistory(sheetName, targetId) {
-  const box = document.getElementById(targetId);
-  if (!box) return;
-  if (!state.currentIdToken) {
-    box.innerHTML = `<div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800 text-gray-500">💡 로그인하면 실제 시트(${sheetName}) 내역이 표시됩니다.</div>`;
-    return;
-  }
-  const res = await callApi('querySheet', { sheetName });
-  if (!res || !res.ok) {
-    box.innerHTML = `<div class="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300">${(res && res.error) || '조회 실패'}</div>`;
-    return;
-  }
-  const rows = (res.rows || []).slice().reverse().slice(0, 8);
-  if (!rows.length) {
-    box.innerHTML = `<div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800 text-gray-500">등록된 내역이 없습니다.</div>`;
-    return;
-  }
-
-  if (sheetName === 'Talent_Ledger') {
-    box.innerHTML = `<div class="font-bold text-navy dark:text-white">최근 달란트 내역</div>` + rows.map(r => `
-      <div class="p-2.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
-        <div class="min-w-0">
-          <div class="font-bold truncate">${r['활동구분'] || '활동'} · ${Number(r['신청달란트'] || 0)}T</div>
-          <div class="text-[11px] text-gray-500 truncate">${r['성명'] || ''} · ${r['증빙메모'] || ''}</div>
-        </div>
-        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-gold shrink-0">
-          ${r['승인여부'] || '승인대기'}
-        </span>
-      </div>`).join('');
-    return;
-  }
-
-  box.innerHTML = `<div class="font-bold text-navy dark:text-white">최근 중보기도 제목</div>` + rows.map(r => `
-    <div class="p-2.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-1">
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="font-bold text-navy dark:text-gold">${r['기도구분'] || '중보기도'} · ${r['성명'] || ''}</span>
-        <span class="text-gray-400">${r['공개범위'] || '전체'}</span>
-      </div>
-      <div class="text-xs text-gray-700 dark:text-slate-200 whitespace-pre-line">${r['기도제목'] || ''}</div>
-    </div>`).join('');
-}
-
-async function handleTalentSubmit(e) {
-  e.preventDefault();
-  if (!state.currentIdToken) {
-    showToast('✅ [시연] 달란트 신청이 접수되었습니다.');
-    closeServiceModal();
-    return;
-  }
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  const res = await callApi('insertRow', {
-    sheetName: 'Talent_Ledger',
-    record: {
-      '활동구분': String(fd['활동구분'] || '').trim(),
-      '신청달란트': Number(fd['신청달란트'] || 0),
-      '증빙메모': String(fd['증빙메모'] || '').trim(),
-      '승인여부': '승인대기'
-    }
-  });
-  if (res && res.ok) {
-    showToast('✅ 달란트 신청이 등록되었습니다.');
-    await renderSheetHistory('Talent_Ledger', 'talent-history-box');
-    e.target.reset();
-  } else {
-    alert('오류: ' + ((res && res.error) || '달란트 등록에 실패했습니다.'));
-  }
-}
-
-async function handlePrayerSubmit(e) {
-  e.preventDefault();
-  if (!state.currentIdToken) {
-    showToast('✅ [시연] 중보기도가 등록되었습니다.');
-    closeServiceModal();
-    return;
-  }
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  const res = await callApi('insertRow', {
-    sheetName: 'Prayer_Requests',
-    record: {
-      '기도구분': String(fd['기도구분'] || '중보기도').trim(),
-      '공개범위': String(fd['공개범위'] || '전체').trim(),
-      '기도제목': String(fd['기도제목'] || '').trim()
-    }
-  });
-  if (res && res.ok) {
-    showToast('✅ 중보기도 제목이 등록되었습니다.');
-    await renderSheetHistory('Prayer_Requests', 'prayer-history-box');
-    e.target.reset();
-  } else {
-    alert('오류: ' + ((res && res.error) || '중보기도 등록에 실패했습니다.'));
-  }
-}
-
-async function openServiceById(id) {
-  const srv = SERVICES.find(s => s.id === id);
-  if (!srv) return;
-  const userLv = ROLE_LEVEL[state.currentRole] || 1;
-  if (userLv < srv.minRole) { alert(`[${getRoleNameByLevel(srv.minRole)}] 등급(Lv.${srv.minRole}) 이상 이용 가능합니다.`); return; }
-  if (srv.url && srv.url.startsWith('http')) { window.open(srv.url, '_blank'); return; }
-
-  const modMap = {
-    weeklyDuty: WeeklyDutyModule,
-    darakbang: DarakbangModule,
-    offerings: OfferingsModule,
-    bookRequest: BookRequestModule,
-    attendance: AttendanceModule,
-    talent: TalentModule
-  };
-  const modal = document.getElementById('service-modal');
-  const body = document.getElementById('modal-body');
-  document.getElementById('modal-icon').textContent = srv.icon;
-  document.getElementById('modal-title').textContent = srv.title;
-  document.getElementById('modal-subtitle').textContent = srv.desc;
-
-  if (srv.moduleKey && modMap[srv.moduleKey]) {
-    const Mod = modMap[srv.moduleKey];
-    const mod = new Mod({ viewMode: getViewMode() });
-    body.innerHTML = `<div class="py-8 text-center text-xs text-gray-500">⏳ 불러오는 중...</div>`;
-    modal.classList.remove('hidden');
-    if (typeof mod.renderHtml === 'function') { body.innerHTML = await mod.renderHtml(); if (mod.bindEvents) mod.bindEvents(body); }
-    else if (typeof mod.mount === 'function') { body.innerHTML = `<div id="mod-slot"></div>`; mod.container = '#mod-slot'; mod.mount(); }
-    return;
-  }
-
-  if (srv.sheet === 'Talent_Ledger') {
-    body.innerHTML = `
-      <form onsubmit="handleTalentSubmit(event)" class="space-y-3 text-xs bg-skyBg/60 dark:bg-slate-800/70 p-3.5 rounded-xl border border-gray-200 dark:border-slate-700">
-        <div class="font-bold text-navy dark:text-gold">🪙 달란트 적립 신청</div>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block font-bold mb-1">활동구분</label>
-            <input name="활동구분" required placeholder="예: 예배섬김, 소그룹모임"
-              class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-          </div>
-          <div>
-            <label class="block font-bold mb-1">신청달란트</label>
-            <input type="number" name="신청달란트" min="1" max="500" required value="10"
-              class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-          </div>
-        </div>
-        <div>
-          <label class="block font-bold mb-1">증빙메모</label>
-          <input name="증빙메모" required placeholder="활동 일자 및 세부 내용"
-            class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-        </div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-navy dark:bg-gold text-white dark:text-navyDark font-bold">
-          달란트 신청 등록
-        </button>
-      </form>
-      <div id="talent-history-box" class="space-y-2 text-xs">
-        <div class="text-gray-500">⏳ 달란트 내역을 불러오는 중...</div>
-      </div>`;
-    modal.classList.remove('hidden');
-    await renderSheetHistory('Talent_Ledger', 'talent-history-box');
-    return;
-  }
-
-  if (srv.sheet === 'Prayer_Requests') {
-    body.innerHTML = `
-      <form onsubmit="handlePrayerSubmit(event)" class="space-y-3 text-xs bg-skyBg/60 dark:bg-slate-800/70 p-3.5 rounded-xl border border-gray-200 dark:border-slate-700">
-        <div class="font-bold text-navy dark:text-gold">🙏 중보기도 제목 신청</div>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block font-bold mb-1">기도구분</label>
-            <select name="기도구분" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-              <option value="건강·치유">건강·치유</option>
-              <option value="가정·자녀">가정·자녀</option>
-              <option value="신앙·사명">신앙·사명</option>
-              <option value="교회·선교">교회·선교</option>
-            </select>
-          </div>
-          <div>
-            <label class="block font-bold mb-1">공개범위</label>
-            <select name="공개범위" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-              <option value="전체">전체</option>
-              <option value="비공개">비공개</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="block font-bold mb-1">기도제목</label>
-          <textarea name="기도제목" rows="3" required placeholder="함께 나누고 기도할 제목을 적어주세요."
-            class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700"></textarea>
-        </div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-navy dark:bg-gold text-white dark:text-navyDark font-bold">
-          중보기도 신청하기
-        </button>
-      </form>
-      <div id="prayer-history-box" class="space-y-2 text-xs">
-        <div class="text-gray-500">⏳ 기도요청 목록을 불러오는 중...</div>
-      </div>`;
-    modal.classList.remove('hidden');
-    await renderSheetHistory('Prayer_Requests', 'prayer-history-box');
-    return;
-  }
-
-  body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">${state.currentIdToken ? '⏳ 조회 중...' : '💡 로그인 후 실제 시트 데이터를 조회합니다.'}</div>`;
-  modal.classList.remove('hidden');
-  if (state.currentIdToken && srv.sheet) {
-    const res = await callApi('querySheet', { sheetName: srv.sheet });
-    body.innerHTML = (res && res.ok && res.rows?.length)
-      ? `<pre class="text-[11px] bg-gray-100 dark:bg-slate-800 p-3 rounded-xl overflow-x-auto">${JSON.stringify(res.rows.slice(0, 10), null, 2)}</pre>`
-      : `<div class="text-center text-xs text-gray-500">${(res && res.error) || '데이터가 없습니다.'}</div>`;
-  }
-}
-
-function closeServiceModal() { document.getElementById('service-modal')?.classList.add('hidden'); }
-
-function openIdPasswordModal() {
-  const modal = document.getElementById('service-modal');
-  document.getElementById('modal-icon').textContent = '🔑';
-  document.getElementById('modal-title').textContent = '아이디 신청 / 비밀번호 초기화';
-  document.getElementById('modal-subtitle').textContent = '비로그인 접수 가능';
-  document.getElementById('modal-body').innerHTML = `
-    <form onsubmit="handlePublicIdResetSubmit(event)" class="space-y-3 text-xs">
-      <select name="요청구분(신규발급/비번초기화)" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700">
-        <option value="아이디 신규신청">아이디 신규 신청</option><option value="비밀번호 초기화">비밀번호 초기화</option>
-      </select>
-      <input name="성명" required placeholder="성명" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-      <input name="연락처" required placeholder="연락처 (010-0000-0000)" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-      <button type="submit" class="w-full py-2.5 rounded-xl bg-navy dark:bg-gold text-white dark:text-navyDark font-bold">접수하기</button>
-    </form>`;
-  modal.classList.remove('hidden');
-}
-
-async function handlePublicIdResetSubmit(e) {
-  e.preventDefault();
-  const record = Object.fromEntries(new FormData(e.target).entries());
-  const res = await callApi('submitPublicDarakbang', { record });
-  if (res && res.ok) { showToast('✅ 접수되었습니다.'); closeServiceModal(); }
-  else alert('접수 오류: ' + ((res && res.error) || '다시 시도해 주세요.'));
-}
-
-let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; });
-async function triggerInstallShortcut() {
-  if (deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; return; }
-  showToast('브라우저 메뉴에서 [홈 화면에 추가]를 선택하세요.');
-}
-
-function openRoleDemoModal() {
-  const modal = document.getElementById('service-modal');
-  document.getElementById('modal-icon').textContent = '🎭';
-  document.getElementById('modal-title').textContent = '5단계 권한 시연';
-  document.getElementById('modal-subtitle').textContent = '10분 세션 유지';
-  document.getElementById('modal-body').innerHTML = `<div class="space-y-2">${ROLE_DEFS.map(r =>
-    `<button type="button" onclick="changePreviewRole('${r.key}'); closeServiceModal();" class="w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-bold ${state.currentRole === r.key ? 'bg-navy text-white dark:bg-gold dark:text-navyDark' : 'bg-skyBg dark:bg-slate-800'}">${r.label}</button>`
-  ).join('')}</div>`;
-  modal.classList.remove('hidden');
-}
-
-function syncSessionUI() {
-  const box = document.getElementById('session-timer-box');
-  const btn = document.getElementById('auth-btn');
-  const lv = ROLE_LEVEL[state.currentRole] || 1;
-  if (lv >= 2) {
-    box?.classList.remove('hidden'); box?.classList.add('flex');
-    if (btn) btn.textContent = '로그아웃';
-    startSessionLoop(mmss => { const c = document.getElementById('session-countdown'); if (c) c.textContent = mmss; }, () => performLogout(true));
-  } else {
-    if (sessionTimerHandle) clearInterval(sessionTimerHandle);
-    box?.classList.add('hidden'); box?.classList.remove('flex');
-    if (btn) btn.textContent = '로그인';
-  }
+function refreshAuthDependentViews() {
+  syncSessionUI(performLogout);
+  renderPersonalizedCard();
+  renderAllBusinessMenu();
+  if (state.currentTab === 'my') renderMyTab();
 }
 
 function performLogout(expired = false) {
-  localStorage.removeItem(SESSION_KEY);
-  state.currentIdToken = ''; state.currentUserProfile = null; state.currentRole = '외부인';
-  syncSessionUI(); renderPersonalizedCard(); renderAllBusinessMenu();
-  if (state.currentTab === 'my') renderMyTab();
+  clearSessionState();
+  refreshAuthDependentViews();
   showToast(expired ? '⏱ 세션이 만료되어 로그아웃되었습니다.' : '로그아웃되었습니다.');
 }
 
 function handleExtendSession() {
-  if (extendSession()) { syncSessionUI(); showToast('✅ 10분 연장되었습니다.'); }
+  if (extendSession()) {
+    syncSessionUI(performLogout);
+    showToast('✅ 10분 연장되었습니다.');
+  }
 }
 
 function changePreviewRole(raw) {
-  const role = normalizeRoleName(raw);
-  state.currentRole = role;
-  saveSession(role, state.currentUserProfile, state.currentIdToken);
-  syncSessionUI(); renderPersonalizedCard(); renderAllBusinessMenu();
-  if (state.currentTab === 'my') renderMyTab();
-}
-
-async function completeGoogleCredentialLogin(credential) {
-  state.currentIdToken = credential || '';
-  const res = await callApi('getSessionProfile');
-  const profile = (res && (res.user || res.data)) || null;
-  if (res && res.ok && profile) {
-    state.currentUserProfile = profile;
-    await loadSmallGroupMaster();
-    const role = normalizeRoleName(profile.role || profile.roleCode || '외부인');
-    state.currentRole = role;
-    saveSession(role, profile, state.currentIdToken);
-    syncSessionUI();
-    renderPersonalizedCard();
-    renderAllBusinessMenu();
-    if (state.currentTab === 'my') renderMyTab();
-    closeServiceModal();
-    showToast(`✅ ${profile.name || '성도'}님 환영합니다 (${role})`);
-  } else {
-    performLogout(false);
-    alert((res && res.error) || '로그인에 실패했습니다.');
-  }
-}
-
-function ensureGisInitialized() {
-  if (gisInitialized || !CONFIG.GOOGLE_CLIENT_ID || !window.google?.accounts?.id) return gisInitialized;
-  window.google.accounts.id.initialize({
-    client_id: CONFIG.GOOGLE_CLIENT_ID,
-    use_fedcm_for_prompt: false,
-    callback: async resp => {
-      if (resp && resp.credential) {
-        await completeGoogleCredentialLogin(resp.credential);
-      }
-    }
-  });
-  gisInitialized = true;
-  return true;
-}
-
-function openGoogleButtonFallbackModal() {
-  const modal = document.getElementById('service-modal');
-  document.getElementById('modal-icon').textContent = '🔐';
-  document.getElementById('modal-title').textContent = 'Google 계정 로그인';
-  document.getElementById('modal-subtitle').textContent = '@dsc.or.kr 계정으로 로그인해 주세요';
-  document.getElementById('modal-body').innerHTML = `
-    <div class="space-y-4 py-2 text-center">
-      <p class="text-xs text-gray-600 dark:text-slate-300">
-        브라우저 프롬프트가 표시되지 않았거나 계정이 없는 상태입니다. 아래 버튼을 눌러 Google 로그인을 진행해 주세요.
-      </p>
-      <div id="gis-fallback-btn-wrap" class="flex justify-center min-h-[44px]"></div>
-      <div class="pt-2 border-t border-gray-100 dark:border-slate-800">
-        <button type="button" onclick="openDscAccountGuideModal()" class="text-[11px] text-sky-600 dark:text-sky-400 underline">
-          @dsc.or.kr 계정 추가 안내 보기
-        </button>
-      </div>
-    </div>`;
-  modal.classList.remove('hidden');
-
-  if (ensureGisInitialized() && window.google?.accounts?.id?.renderButton) {
-    const wrap = document.getElementById('gis-fallback-btn-wrap');
-    if (wrap) {
-      wrap.innerHTML = '';
-      window.google.accounts.id.renderButton(wrap, {
-        theme: 'outline',
-        size: 'large',
-        text: 'signin_with',
-        shape: 'pill',
-        width: 260
-      });
-    }
-  }
+  setPreviewRole(raw);
+  refreshAuthDependentViews();
 }
 
 function handleAuthClick() {
@@ -771,63 +316,40 @@ function handleAuthClick() {
     performLogout(false);
     return;
   }
-  if (!CONFIG.GOOGLE_CLIENT_ID) {
-    changePreviewRole('성도');
-    return;
-  }
-  if (!window.google?.accounts?.id) {
-    alert('Google 로그인 스크립트를 아직 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.');
-    return;
-  }
-  ensureGisInitialized();
-  try {
-    window.google.accounts.id.prompt(notification => {
-      if (notification && (notification.isNotDisplayed() || notification.isSkippedMoment())) {
-        openGoogleButtonFallbackModal();
-      }
-    });
-  } catch (err) {
-    openGoogleButtonFallbackModal();
-  }
-}
-
-async function handleAttendanceSubmit(e) {
-  e.preventDefault();
-  if (!state.currentIdToken) { alert('로그인 후 출석 저장이 가능합니다.'); return; }
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  const serviceDate = fd['예배일자'];
-  const serviceType = fd['예배구분(화/금/안)'] || getDefaultWorshipByDate(serviceDate);
-  const check = validateAttendanceDateAndService(serviceDate, serviceType);
-  if (!check.valid && check.hardBlock) { alert(check.message); return; }
-  const actorName = state.currentUserProfile?.name || '성도';
-  const matched = await resolveGroupByMemberName(fd['대상성명'] || actorName, state.currentUserProfile?.userId || '');
-  const res = await callApi('insertRow', {
-    sheetName: 'Attendance_Log',
-    record: {
-      Record_ID: 'ATT-' + Date.now(), '예배일자': serviceDate, '예배구분(화/금/안)': serviceType,
-      User_ID: matched.userId, '성명': fd['대상성명'] || actorName, '소속반': matched.groupName,
-      '출석상태': fd['출석상태'] || '출석', '입력자': actorName
+  triggerGoogleLoginPrompt({
+    onDemoLogin: role => changePreviewRole(role),
+    onSuccess: (profile, role) => {
+      refreshAuthDependentViews();
+      closeServiceModal();
+      showToast(`✅ ${profile.name || '성도'}님 환영합니다 (${role})`);
+    },
+    onFail: errMsg => {
+      refreshAuthDependentViews();
+      alert(errMsg);
     }
   });
-  if (res && res.ok) { alert(`✅ 출석이 등록되었습니다.${res.bonusTalent ? ` (달란트 1.5배 ${res.bonusTalent}T 적립!)` : ''}`); closeServiceModal(); }
-  else alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
+}
+
+async function triggerInstallShortcut() {
+  if (deferredPrompt) {
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    return;
+  }
+  showToast('브라우저 메뉴에서 [홈 화면에 추가]를 선택하세요.');
 }
 
 async function loadHub() {
   const dot = document.getElementById('api-status-dot');
   const cached = readCachedHub();
-
   if (cached) {
     state.hubCache = cached;
     smoothVerticalSlider.setItems(cached.galleries);
   }
-
   const r = await fetchPublicHubData();
   state.hubCache = r.data;
-  if (r.status === 'live') {
-    writeCachedHub(r.data);
-  }
-
+  if (r.status === 'live') writeCachedHub(r.data);
   if (dot) {
     dot.innerHTML = r.status === 'live' ? '🟢 실시간 연동됨' : '🟡 기본 허브 모드';
     dot.className = r.status === 'live'
@@ -836,6 +358,11 @@ async function loadHub() {
   }
   smoothVerticalSlider.setItems(state.hubCache.galleries);
 }
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredPrompt = e;
+});
 
 Object.assign(window, {
   toggleTheme,
@@ -857,13 +384,13 @@ Object.assign(window, {
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
   toggleAlbumBgm: () => toggleAlbumBgm(showToast),
   openWorshipReserveForm,
-  handleWorshipReserveSubmit,
-  handleTalentSubmit,
-  handlePrayerSubmit,
+  handleWorshipReserveSubmit: e => handleWorshipReserveSubmit(e, showToast),
+  handleTalentSubmit: e => handleTalentSubmit(e, showToast),
+  handlePrayerSubmit: e => handlePrayerSubmit(e, showToast),
   openServiceById,
   closeServiceModal,
   openIdPasswordModal,
-  handlePublicIdResetSubmit,
+  handlePublicIdResetSubmit: e => handlePublicIdResetSubmit(e, showToast),
   triggerInstallShortcut,
   openRoleDemoModal,
   changePreviewRole,
@@ -877,7 +404,9 @@ Object.assign(window, {
   syncWorshipTypeByDate: dateStr => {
     const sel = document.getElementById('att-service-select');
     if (sel) sel.innerHTML = renderWorshipOptionsHtml(dateStr);
-  }
+  },
+  openDscAccountGuideModal,
+  closeDscAccountGuideModal
 });
 
 function init() {
@@ -888,15 +417,8 @@ function init() {
   smoothVerticalSlider.preloadNextItem();
   smoothVerticalSlider.startLoop();
   bindVerticalSwipe();
-  const saved = loadSession();
-  if (saved) {
-    state.currentIdToken = saved.idToken || '';
-    state.currentUserProfile = saved.profile || null;
-    state.currentRole = normalizeRoleName(saved.role || '외부인');
-  }
-  syncSessionUI();
-  renderPersonalizedCard();
-  renderAllBusinessMenu();
+  restoreSavedSession();
+  refreshAuthDependentViews();
   updateCountdown();
   setInterval(updateCountdown, 1000);
   loadHub();
@@ -904,92 +426,3 @@ function init() {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
 else init();
-
-window.openDscAccountGuideModal = function () {
-  const existing = document.getElementById('dsc-account-guide-modal');
-  if (existing) existing.remove();
-
-  const modal = document.createElement('div');
-  modal.id = 'dsc-account-guide-modal';
-  modal.style.cssText = [
-    'position:fixed',
-    'inset:0',
-    'z-index:9999',
-    'display:flex',
-    'align-items:center',
-    'justify-content:center',
-    'padding:16px',
-    'background:rgba(15, 23, 42, 0.58)'
-  ].join(';');
-
-  modal.innerHTML = `
-    <div style="width:100%;max-width:420px;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 20px 45px rgba(0,0,0,0.25);font-family:inherit;">
-      <div style="background:#16325c;color:#fff;padding:18px 20px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
-        <div>
-          <div style="font-size:17px;font-weight:700;margin-bottom:4px;">다산교회(@dsc.or.kr) 계정 안내</div>
-          <div style="font-size:12.5px;line-height:1.45;color:#dbeafe;">
-            개인 Gmail 대신 <strong>@dsc.or.kr</strong> 계정으로 로그인해야 성도·직분 권한이 정상 반영됩니다.
-          </div>
-        </div>
-        <button
-          type="button"
-          aria-label="닫기"
-          onclick="closeDscAccountGuideModal()"
-          style="background:transparent;border:none;color:#fff;font-size:20px;line-height:1;cursor:pointer;padding:2px 6px;"
-        >&times;</button>
-      </div>
-
-      <div style="padding:18px 20px;color:#1e293b;font-size:13.5px;line-height:1.55;">
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:14px;">
-          <div style="font-weight:700;margin-bottom:6px;color:#0f172a;">
-            1. 스마트폰에 교회 계정 등록 <span style="font-size:11px;background:#e0e7ff;color:#1d4ed8;padding:2px 6px;border-radius:999px;margin-left:4px;">최초 1회</span>
-          </div>
-          <p style="margin:0;color:#475569;font-size:13px;">
-            휴대폰에 <strong>@dsc.or.kr</strong> 계정이 등록되어 있어야 로그인 시 <strong>'외부인'</strong>으로 표시되지 않습니다.
-          </p>
-        </div>
-
-        <ol style="margin:0 0 16px;padding-left:18px;color:#334155;font-size:13px;">
-          <li style="margin-bottom:6px;">
-            <strong>Android:</strong> 설정 → 비밀번호 및 계정(또는 계정 추가) → <strong>Google</strong>에서 <code>@dsc.or.kr</code> 계정 로그인
-          </li>
-          <li style="margin-bottom:6px;">
-            <strong>iPhone(iOS):</strong> Safari/Chrome 또는 Gmail 앱에서 <code>@dsc.or.kr</code> Google 계정으로 먼저 로그인
-          </li>
-          <li>
-            포털의 <strong>로그인</strong> 버튼을 누른 뒤 계정 선택 화면에서 <strong>@dsc.or.kr</strong> 계정을 선택
-          </li>
-        </ol>
-
-        <div style="display:flex;gap:8px;">
-          <a
-            href="https://accounts.google.com/AddSession?Email=개인계정@dsc.or.kr"
-            target="_blank"
-            rel="noopener noreferrer"
-            style="flex:1;text-align:center;text-decoration:none;background:#1d4ed8;color:#fff;font-weight:700;padding:11px 14px;border-radius:10px;font-size:13.5px;"
-          >
-            🔑 다산교회(@dsc.or.kr) 계정 추가하기
-          </a>
-          <button
-            type="button"
-            onclick="closeDscAccountGuideModal()"
-            style="background:#e2e8f0;color:#1e293b;border:none;font-weight:600;padding:11px 14px;border-radius:10px;font-size:13.5px;cursor:pointer;"
-          >
-            닫기
-          </button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) closeDscAccountGuideModal();
-  });
-
-  document.body.appendChild(modal);
-};
-
-window.closeDscAccountGuideModal = function () {
-  const modal = document.getElementById('dsc-account-guide-modal');
-  if (modal) modal.remove();
-};
