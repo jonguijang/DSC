@@ -528,6 +528,38 @@ function setMyTabSubMode(mode) {
   renderMyTab();
 }
 
+function focusHub3Section(sec) {
+  if (sec === 'notice') {
+    openNoticesModal();
+    return;
+  }
+  if (sec === 'duty') {
+    openServiceById('PGM_SVC_DUTY');
+    return;
+  }
+  if (sec === 'schedule') {
+    refreshScheduleInMyTab();
+  }
+}
+
+function getNoticesPreviewList() {
+  const list = [];
+  (state.hubCache?.bulletins || []).forEach(b => {
+    list.push({
+      title: b.name || '예배주보',
+      meta: b.updated ? String(b.updated).slice(0, 10) : '주보',
+      content: b.url || '교회 주보 및 안내 자료'
+    });
+  });
+  if (!list.length) {
+    list.push(
+      { title: '안식일학교 및 대예배 안내', meta: '매주 토요일', content: '안식일학교 09:30 / 대예배 10:00 · 다산교회 본당' },
+      { title: '화요·금요 저녁예배 안내', meta: '매주 화·금', content: '저녁 19:30 · 말씀과 중보기도 모임' }
+    );
+  }
+  return list.slice(0, 4);
+}
+
 async function openNoticesModal() {
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
@@ -557,20 +589,15 @@ async function openNoticesModal() {
     } catch (e) {}
   }
 
-  (state.hubCache?.bulletins || []).forEach(b => {
+  getNoticesPreviewList().forEach(n => {
     notices.push({
-      title: b.name || '예배주보',
-      meta: b.updated ? String(b.updated).slice(0, 10) : '주보',
-      content: b.url ? `<a href="${b.url}" target="_blank" rel="noopener noreferrer" class="text-navy dark:text-gold underline font-semibold">주보 열기 →</a>` : ''
+      title: n.title,
+      meta: n.meta,
+      content: n.content.startsWith('http')
+        ? `<a href="${n.content}" target="_blank" rel="noopener noreferrer" class="text-navy dark:text-gold underline font-semibold">주보 열기 →</a>`
+        : n.content
     });
   });
-
-  if (!notices.length) {
-    notices.push(
-      { title: '안식일학교 및 대예배 안내', meta: '매주 토요일', content: '안식일학교 09:30 / 대예배 10:00 · 다산교회 본당' },
-      { title: '화요·금요 저녁예배 안내', meta: '매주 화·금 19:30', content: '말씀과 중보기도 모임에 성도 여러분의 많은 참여 바랍니다.' }
-    );
-  }
 
   body.innerHTML = `<div class="space-y-2.5">` + notices.slice(0, 12).map(n => `
     <div class="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-skyBg/60 dark:bg-slate-800/70 space-y-1">
@@ -596,45 +623,22 @@ async function refreshScheduleInMyTab() {
   showToast('📅 다산교회 일정을 갱신했습니다.');
 }
 
-function renderScheduleSectionHtml() {
-  const events = Array.isArray(state.hubCache?.events) ? state.hubCache.events : [];
-  const listHtml = events.length
-    ? events.slice(0, 8).map(ev => {
-        const dt = ev.start ? new Date(ev.start) : null;
-        const whenStr = dt && !isNaN(dt.getTime())
-          ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
-          : '';
-        return `
-          <div class="p-2.5 rounded-xl bg-skyBg/70 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
-            <div class="min-w-0">
-              <div class="font-bold text-navy dark:text-white truncate">${ev.title || '교회 일정'}</div>
-              ${ev.location ? `<div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">${ev.location}</div>` : ''}
-            </div>
-            ${whenStr ? `<span class="text-[11px] font-mono text-amber-700 dark:text-gold shrink-0">${whenStr}</span>` : ''}
-          </div>`;
-      }).join('')
-    : `<div class="p-3 rounded-xl bg-skyBg/60 dark:bg-slate-800 text-xs text-gray-500 dark:text-slate-400">등록된 다가오는 일정이 없습니다.</div>`;
+function renderHubThreeItemsView(el) {
+  const notices = getNoticesPreviewList();
+  const events = Array.isArray(state.hubCache?.events) ? state.hubCache.events.slice(0, 4) : [];
 
-  return `
-    <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
-      <div class="flex items-center justify-between gap-2">
-        <div class="font-bold text-xs text-navy dark:text-gold">🗓️ 다산교회일정(스케줄)</div>
-        <button type="button" onclick="refreshScheduleInMyTab()"
-          class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
-          ↻ 일정 새로고침
-        </button>
-      </div>
-      <div class="space-y-1.5">${listHtml}</div>
-    </div>`;
-}
+  const formatEvDate = ev => {
+    const dt = ev.start ? new Date(ev.start) : null;
+    if (!dt || isNaN(dt.getTime())) return '';
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  };
 
-function renderHubThreeItemsView(el, userLv) {
   el.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <h2 class="font-bold text-sm text-navy dark:text-white">📌 교회 주요 안내 (토글 화면)</h2>
-          <p class="text-[11px] text-gray-500 dark:text-slate-400">하단 [즐겨찾기메뉴]를 한 번 더 누르면 즐겨찾기메뉴로 돌아갑니다</p>
+          <h2 class="font-bold text-sm text-navy dark:text-white">📌 교회 주요 안내</h2>
+          <p class="text-[11px] text-gray-500 dark:text-slate-400">즐겨찾기메뉴를 한 번 더 누르면 즐겨찾기메뉴로 돌아갑니다</p>
         </div>
         <button type="button" onclick="setMyTabSubMode('favorites')"
           class="px-2.5 py-1 rounded-lg bg-skyBg dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold border border-gray-200 dark:border-slate-700 shrink-0">
@@ -642,39 +646,84 @@ function renderHubThreeItemsView(el, userLv) {
         </button>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        <button type="button" onclick="openNoticesModal()"
-          class="p-3.5 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition">
+      <div class="grid grid-cols-3 gap-2.5">
+        <button type="button" onclick="focusHub3Section('notice')"
+          class="p-3 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition min-w-0">
           <div class="text-base">📢</div>
-          <div class="font-bold text-xs text-navy dark:text-white mt-1">공지사항</div>
-          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">주요 공지 및 주보 안내</div>
+          <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">공지사항</div>
+          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 truncate">주요 공지 및 주보</div>
         </button>
 
-        <button type="button" onclick="openServiceById('PGM_SVC_DUTY')"
-          class="p-3.5 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition">
+        <button type="button" onclick="focusHub3Section('duty')"
+          class="p-3 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition min-w-0">
           <div class="text-base">📋</div>
-          <div class="font-bold text-xs text-navy dark:text-white mt-1">주간예배담당표</div>
-          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">안식일·화요·금요 순서자 안내</div>
+          <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">주간예배담당표</div>
+          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 truncate">안식일·화요·금요</div>
         </button>
 
-        <button type="button" onclick="refreshScheduleInMyTab()"
-          class="p-3.5 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition">
+        <button type="button" onclick="focusHub3Section('schedule')"
+          class="p-3 rounded-xl border bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700 text-left transition min-w-0">
           <div class="text-base">🗓️</div>
-          <div class="font-bold text-xs text-navy dark:text-white mt-1">다산교회일정(스케줄)</div>
-          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">예배 및 주요 교회 일정</div>
+          <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">다산교회일정(스케줄)</div>
+          <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5 truncate">예배 및 교회 일정</div>
         </button>
       </div>
     </div>
 
-    ${renderScheduleSectionHtml()}
+    <div class="grid grid-cols-3 gap-2.5">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-3 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2 min-w-0">
+        <div class="font-bold text-xs text-navy dark:text-gold truncate">📢 공지사항</div>
+        <div class="space-y-1.5">
+          ${notices.map(n => `
+            <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 text-[11px] space-y-0.5">
+              <div class="font-bold text-navy dark:text-white truncate">${n.title}</div>
+              <div class="text-[10px] text-gray-500 dark:text-slate-400 line-clamp-2">${n.content.startsWith('http') ? '주보 자료 확인' : n.content}</div>
+            </div>`).join('')}
+        </div>
+      </div>
 
-    <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2">
-      <div class="font-bold text-xs text-navy dark:text-white">🎭 5단계 권한 시연 (현재: Lv.${userLv} ${state.currentRole})</div>
-      <div class="grid grid-cols-1 gap-1.5">
-        ${ROLE_DEFS.map(r => `<button type="button" onclick="changePreviewRole('${r.key}')"
-          class="flex justify-between px-3 py-2 rounded-xl border text-xs font-bold ${state.currentRole === r.key ? 'bg-navy text-white border-navy dark:bg-gold dark:text-navyDark' : 'bg-skyBg/60 dark:bg-slate-800 border-gray-200 dark:border-slate-700'}">
-          <span>${r.label}</span><span>${state.currentRole === r.key ? '● 현재' : '전환'}</span>
-        </button>`).join('')}
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-3 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2 min-w-0">
+        <div class="font-bold text-xs text-navy dark:text-gold truncate">📋 주간예배담당표</div>
+        <div class="space-y-1.5 text-[11px]">
+          <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700">
+            <div class="font-bold text-navy dark:text-white">안식일예배</div>
+            <div class="text-[10px] text-gray-500 dark:text-slate-400">매주 토요일 10:00</div>
+          </div>
+          <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700">
+            <div class="font-bold text-navy dark:text-white">화요기도·말씀예배</div>
+            <div class="text-[10px] text-gray-500 dark:text-slate-400">매주 화요일 19:30</div>
+          </div>
+          <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700">
+            <div class="font-bold text-navy dark:text-white">금요저녁예배</div>
+            <div class="text-[10px] text-gray-500 dark:text-slate-400">매주 금요일 19:30</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-2xl p-3 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2 min-w-0">
+        <div class="flex items-center justify-between gap-1">
+          <div class="font-bold text-xs text-navy dark:text-gold truncate">🗓️ 다산교회일정(스케줄)</div>
+          <button type="button" onclick="refreshScheduleInMyTab()" class="text-[10px] font-bold text-navy dark:text-gold shrink-0">↻</button>
+        </div>
+        <div class="space-y-1.5">
+          ${events.length ? events.map(ev => `
+            <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 text-[11px] space-y-0.5">
+              <div class="font-bold text-navy dark:text-white truncate">${ev.title || '교회 일정'}</div>
+              <div class="text-[10px] text-amber-700 dark:text-gold truncate">${formatEvDate(ev)}</div>
+            </div>`).join('') : `
+            <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 text-[11px] space-y-0.5">
+              <div class="font-bold text-navy dark:text-white truncate">안식일학교 및 대예배</div>
+              <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">매주 토요일</div>
+            </div>
+            <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 text-[11px] space-y-0.5">
+              <div class="font-bold text-navy dark:text-white truncate">화요기도·말씀예배</div>
+              <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">매주 화요일</div>
+            </div>
+            <div class="p-2 rounded-xl bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 text-[11px] space-y-0.5">
+              <div class="font-bold text-navy dark:text-white truncate">금요저녁예배</div>
+              <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">매주 금요일</div>
+            </div>`}
+        </div>
       </div>
     </div>`;
 }
@@ -686,7 +735,7 @@ function renderMyTab() {
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
 
   if (myTabSubMode === 'hub3') {
-    renderHubThreeItemsView(el, userLv);
+    renderHubThreeItemsView(el);
     return;
   }
 
@@ -1257,6 +1306,7 @@ Object.assign(window, {
   resetToHomeView,
   toggleQuickFavorite,
   setMyTabSubMode,
+  focusHub3Section,
   openNoticesModal,
   refreshScheduleInMyTab,
   toggleAlbumBgm,
@@ -1397,3 +1447,4 @@ window.closeDscAccountGuideModal = function () {
   const modal = document.getElementById('dsc-account-guide-modal');
   if (modal) modal.remove();
 };
+```[cite: 39]
