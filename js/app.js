@@ -1,6 +1,6 @@
 import { ROLE_DEFS, ROLE_LEVEL, SERVICES } from './core/config.js';
 import { state, initTheme, toggleTheme, renderWorshipOptionsHtml } from './core/state.js';
-import { fetchPublicHubData } from './core/api.js';
+import { callApi, fetchPublicHubData } from './core/api.js';
 import {
   extendSession,
   restoreSavedSession,
@@ -28,6 +28,7 @@ import {
 } from './modules/HomeHubModule.js';
 import {
   closeServiceModal,
+  openBgmManagerPage,
   openWorshipReserveForm,
   handleWorshipReserveSubmit,
   handleTalentSubmit,
@@ -38,20 +39,26 @@ import {
   openRoleDemoModal,
   handleAttendanceSubmit
 } from './modules/ServiceLauncherModule.js';
+import {
+  DEFAULT_BGM_TRACKS,
+  extractYouTubeVideoId,
+  loadLocalBgmState,
+  saveLocalBgmState,
+  fetchBgmTracksUnified
+} from './modules/BgmAdminModule.js';
 
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
 const HUB_CACHE_TTL_MS = 10 * 60 * 1000;
 const MAIN_CHROME_COLLAPSED_KEY = 'dsc_main_chrome_collapsed_v1';
-const ALBUM_BGM_VIDEO_ID = 'aWzWjHUfpvU';
 
 let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
 let mainChromeCollapsed = false;
 
-// 사용자 조작 전까지는 자동재생 차단 가능성을 고려해 재생 여부를 실제 트리거 기준으로 관리
+let bgmTracks = [];
+let activeBgmTrackId = '';
 let bgmPlaying = false;
-// 유튜브 영상 화면 '숨기기(사진보임)' 기본 ON (true일 때 유튜브 영상 보임)
 let videoStageVisible = false;
 
 let deferredPrompt = null;
@@ -66,22 +73,43 @@ function showToast(msg) {
   window.__dscToast = setTimeout(() => el.classList.add('hidden'), 2500);
 }
 
-// iframe을 한 번만 생성해 유지 -> 숨기기/보이기 전환 시 재생 위치가 끊기지 않고 이어짐
-function ensureMediaIframeMounted(shouldAutoplay = true) {
+function isBgmAdminLv5() {
+  return (ROLE_LEVEL[state.currentRole] || 1) >= 5;
+}
+
+function requireBgmAdminLv5(actionName = 'BGM 추가/삭제') {
+  if (isBgmAdminLv5()) return true;
+  showToast(`🔒 ${actionName}는 Lv.5(관리자) 권한에서만 가능합니다.`);
+  return false;
+}
+
+function getActiveBgmTrack() {
+  return bgmTracks.find(t => t.id === activeBgmTrackId) || bgmTracks[0] || DEFAULT_BGM_TRACKS[0];
+}
+
+function mountMediaIframeForTrack(track, shouldAutoplay = true) {
   const wrap = document.getElementById('bgm-video-frame-wrap');
-  if (!wrap) return null;
+  if (!wrap || !track) return null;
+  const vid = extractYouTubeVideoId(track.videoId);
+  if (!vid) return null;
+
   let iframe = document.getElementById('dsc-continuous-media-iframe');
+  const nextSrc = `https://www.youtube.com/embed/${vid}?autoplay=${shouldAutoplay ? 1 : 0}&loop=1&playlist=${vid}&playsinline=1&rel=0&enablejsapi=1`;
+
   if (!iframe) {
     iframe = document.createElement('iframe');
     iframe.id = 'dsc-continuous-media-iframe';
-    iframe.title = '다산교회 음악 및 영상';
+    iframe.title = track.title || '다산교회 음악 및 영상';
     iframe.className = 'w-full h-full border-0';
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
     iframe.allowFullscreen = true;
-    const ap = shouldAutoplay ? 1 : 0;
-    iframe.src = `https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=${ap}&loop=1&playlist=${ALBUM_BGM_VIDEO_ID}&playsinline=1&rel=0&enablejsapi=1`;
+    iframe.src = nextSrc;
     wrap.appendChild(iframe);
+  } else if (iframe.dataset.videoId !== vid) {
+    iframe.src = nextSrc;
   }
+
+  iframe.dataset.videoId = vid;
   return iframe;
 }
 
@@ -98,22 +126,30 @@ function sendYouTubeCommand(func) {
 }
 
 function syncMediaStageAndButtonUI() {
+  const track = getActiveBgmTrack();
   const container = document.getElementById('bgm-media-container');
   const videoHeader = document.getElementById('bgm-video-header');
+  const videoTitleLabel = document.getElementById('bgm-video-title-label');
   const videoLabel = document.getElementById('video-stage-toggle-label');
   const videoBtn = document.getElementById('video-stage-toggle-btn');
   const bgmIcon = document.getElementById('bgm-icon');
   const bgmLabel = document.getElementById('bgm-label');
   const bgmBtn = document.getElementById('bgm-toggle-btn');
 
+  if (track) {
+    mountMediaIframeForTrack(track, bgmPlaying || videoStageVisible);
+  }
+
   if (container) {
     if (videoStageVisible) {
-      // 보이기: 사진 슬라이더 영역에 유튜브 영상 화면 표시
       container.className = 'absolute inset-0 z-30 bg-black flex flex-col';
     } else {
-      // 숨기기: 사진 화면이 보이고, 플레이어 컨테이너는 화면 밖으로 빼두어 재생 상태 유지
       container.className = 'fixed -left-[9999px] top-0 w-64 h-36 bg-black z-30';
     }
+  }
+
+  if (videoTitleLabel && track) {
+    videoTitleLabel.textContent = `▶ ${track.title} (${track.videoId})`;
   }
 
   if (videoHeader) {
@@ -145,13 +181,14 @@ function syncMediaStageAndButtonUI() {
 }
 
 function toggleBgmPlayback() {
-  ensureMediaIframeMounted(true);
+  const track = getActiveBgmTrack();
+  mountMediaIframeForTrack(track, true);
 
   if (!bgmPlaying) {
     bgmPlaying = true;
     sendYouTubeCommand('playVideo');
     syncMediaStageAndButtonUI();
-    showToast('♪ BGM 재생을 시작합니다 (안 들리면 영상 ▶ 버튼을 눌러주세요).');
+    showToast(`♪ '${track ? track.title : 'BGM'}' 재생을 시작합니다.`);
   } else {
     bgmPlaying = false;
     sendYouTubeCommand('pauseVideo');
@@ -162,7 +199,8 @@ function toggleBgmPlayback() {
 
 function setVideoStageVisible(visible) {
   videoStageVisible = Boolean(visible);
-  ensureMediaIframeMounted(true);
+  const track = getActiveBgmTrack();
+  mountMediaIframeForTrack(track, true);
   if (videoStageVisible) {
     bgmPlaying = true;
     sendYouTubeCommand('playVideo');
@@ -177,6 +215,120 @@ function toggleVideoStageVisibility() {
       ? '보이기: 유튜브 영상 화면이 표시됩니다.'
       : '숨기기: 사진 화면으로 전환합니다 (재생 위치 유지).'
   );
+}
+
+async function initBgmTracksFromUnified() {
+  const localInit = loadLocalBgmState();
+  bgmTracks = localInit.tracks;
+  activeBgmTrackId = localInit.selectedId;
+  syncMediaStageAndButtonUI();
+
+  const synced = await fetchBgmTracksUnified();
+  bgmTracks = synced.tracks;
+  activeBgmTrackId = synced.selectedId;
+  syncMediaStageAndButtonUI();
+}
+
+async function handleAddBgmTrackSubmit(e) {
+  e.preventDefault();
+  if (!requireBgmAdminLv5('BGM 곡 추가')) return;
+
+  const titleInput = document.getElementById('bgm-new-title');
+  const urlInput = document.getElementById('bgm-new-url');
+  const orderInput = document.getElementById('bgm-new-order');
+  const titleVal = (titleInput ? titleInput.value : '').trim();
+  const vid = extractYouTubeVideoId(urlInput ? urlInput.value : '');
+  const orderVal = Number(orderInput ? orderInput.value : bgmTracks.length + 1) || (bgmTracks.length + 1);
+
+  if (!vid) {
+    showToast('올바른 유튜브 주소 또는 11자리 영상 ID를 입력해 주세요.');
+    return;
+  }
+
+  const trackId = 'BGM-' + Date.now();
+  const finalTitle = titleVal || `유튜브 BGM (${vid})`;
+  const newTrack = { id: trackId, title: finalTitle, videoId: vid, active: 'Y', order: orderVal };
+
+  if (state.currentIdToken) {
+    const res = await callApi('insertRow', {
+      sheetName: 'BGM_Tracks',
+      record: {
+        Track_ID: trackId,
+        '곡제목': finalTitle,
+        'YouTube_URL_또는_ID': vid,
+        '노출여부': 'Y',
+        '정렬순서': orderVal,
+        '등록자': state.currentUserProfile?.name || state.currentUserProfile?.userId || 'ADMIN'
+      }
+    });
+    if (!res || !res.ok) {
+      alert('BGM_Tracks 저장 오류: ' + ((res && res.error) || '시트 권한을 확인해 주세요.'));
+      return;
+    }
+  }
+
+  bgmTracks = [...bgmTracks, newTrack].sort((a, b) => a.order - b.order);
+  activeBgmTrackId = newTrack.id;
+  bgmPlaying = true;
+  saveLocalBgmState(bgmTracks, activeBgmTrackId);
+  mountMediaIframeForTrack(newTrack, true);
+  syncMediaStageAndButtonUI();
+  await openBgmManagerPage();
+  showToast(`♪ '${newTrack.title}' 곡을 추가했습니다.`);
+}
+
+async function selectAndPlayBgmTrack(trackId) {
+  const found = bgmTracks.find(t => t.id === trackId);
+  if (!found) return;
+  activeBgmTrackId = found.id;
+  bgmPlaying = true;
+  saveLocalBgmState(bgmTracks, activeBgmTrackId);
+  mountMediaIframeForTrack(found, true);
+  syncMediaStageAndButtonUI();
+  await openBgmManagerPage();
+  showToast(`♪ '${found.title}'을 재생합니다.`);
+}
+
+async function deleteBgmTrack(trackId) {
+  if (!requireBgmAdminLv5('BGM 곡 삭제')) return;
+  if (bgmTracks.length <= 1) {
+    showToast('최소 1곡 이상 남아 있어야 합니다.');
+    return;
+  }
+
+  const target = bgmTracks.find(t => t.id === trackId);
+  if (state.currentIdToken && target) {
+    const res = await callApi('deleteRow', {
+      sheetName: 'BGM_Tracks',
+      keyField: 'Track_ID',
+      keyValue: target.id
+    });
+    if (!res || !res.ok) {
+      alert('BGM_Tracks 삭제 오류: ' + ((res && res.error) || '시트 권한을 확인해 주세요.'));
+      return;
+    }
+  }
+
+  bgmTracks = bgmTracks.filter(t => t.id !== trackId);
+  if (activeBgmTrackId === trackId) {
+    activeBgmTrackId = bgmTracks[0].id;
+    mountMediaIframeForTrack(getActiveBgmTrack(), bgmPlaying || videoStageVisible);
+  }
+  saveLocalBgmState(bgmTracks, activeBgmTrackId);
+  syncMediaStageAndButtonUI();
+  await openBgmManagerPage();
+  showToast(`'${target ? target.title : '곡'}'을 삭제했습니다.`);
+}
+
+async function resetDefaultBgmTracks() {
+  if (!requireBgmAdminLv5('기본목록 복원')) return;
+  bgmTracks = DEFAULT_BGM_TRACKS.map(t => ({ ...t }));
+  activeBgmTrackId = bgmTracks[0].id;
+  saveLocalBgmState(bgmTracks, activeBgmTrackId);
+  mountMediaIframeForTrack(getActiveBgmTrack(), bgmPlaying || videoStageVisible);
+  syncMediaStageAndButtonUI();
+  await openBgmManagerPage();
+  showToast('기본 BGM 목록으로 복원했습니다.');
 }
 
 function readMainChromeCollapsed() {
@@ -207,8 +359,6 @@ function applyMainChromeCollapse() {
   const btn = document.getElementById('header-collapse-btn');
   const icon = document.getElementById('header-collapse-icon');
 
-  // '연동됨' 상단 유틸 라인, '온라인예배' 라인, '나의 대시보드' 라인만 접고/펼침
-  // (#session-timer-box 세션 타이머/연장은 그대로 유지)
   [topUtilityBar, nextWorshipBar, dashboardCard].forEach(el => {
     setElementCollapsed(el, mainChromeCollapsed);
   });
@@ -582,6 +732,11 @@ Object.assign(window, {
   toggleBgmPlayback,
   toggleVideoStageVisibility,
   setVideoStageVisible,
+  openBgmManagerModal: openBgmManagerPage,
+  handleAddBgmTrackSubmit,
+  selectAndPlayBgmTrack,
+  deleteBgmTrack,
+  resetDefaultBgmTracks,
   openWorshipReserveForm,
   handleWorshipReserveSubmit: e => handleWorshipReserveSubmit(e, showToast),
   handleTalentSubmit: e => handleTalentSubmit(e, showToast),
@@ -614,15 +769,14 @@ Object.assign(window, {
   closeDscAccountGuideModal
 });
 
-function init() {
+async function init() {
   initTheme();
   bindHeaderCollapseButton();
   mainChromeCollapsed = readMainChromeCollapsed();
   applyMainChromeCollapse();
-  ensureMediaIframeMounted(false);
   bgmPlaying = false;
   videoStageVisible = false;
-  syncMediaStageAndButtonUI();
+  await initBgmTracksFromUnified();
   allMenuExpanded = false;
   applyAllTabMode();
   smoothVerticalSlider.renderImmediate();

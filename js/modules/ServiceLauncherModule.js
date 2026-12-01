@@ -8,10 +8,25 @@ import { OfferingsModule } from './OfferingsModule.js';
 import { BookRequestModule } from './BookRequestModule.js';
 import { AttendanceModule } from './AttendanceModule.js';
 import { TalentModule } from './TalentModule.js';
+import { BgmAdminModule } from './BgmAdminModule.js';
 import { getUpcomingWorshipSlots } from './HomeHubModule.js';
 
 export function closeServiceModal() {
   document.getElementById('service-modal')?.classList.add('hidden');
+}
+
+export async function openBgmManagerPage() {
+  const modal = document.getElementById('service-modal');
+  const body = document.getElementById('modal-body');
+  if (!modal || !body) return;
+  document.getElementById('modal-icon').textContent = '🎵';
+  document.getElementById('modal-title').textContent = 'BGM 관리 페이지';
+  document.getElementById('modal-subtitle').textContent = '통합DB(BGM_Tracks) · 추가/삭제는 Lv.5 관리자 전용';
+  body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ BGM 목록을 불러오는 중...</div>`;
+  modal.classList.remove('hidden');
+
+  const mod = new BgmAdminModule({ viewMode: getViewMode() });
+  body.innerHTML = await mod.renderHtml();
 }
 
 export function openWorshipReserveForm() {
@@ -167,6 +182,11 @@ export async function handlePrayerSubmit(e, showToast) {
 }
 
 export async function openServiceById(id) {
+  if (id === 'PGM_BGM_ADMIN') {
+    await openBgmManagerPage();
+    return;
+  }
+
   const srv = SERVICES.find(s => s.id === id);
   if (!srv) return;
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
@@ -185,7 +205,8 @@ export async function openServiceById(id) {
     offerings: OfferingsModule,
     bookRequest: BookRequestModule,
     attendance: AttendanceModule,
-    talent: TalentModule
+    talent: TalentModule,
+    bgmAdmin: BgmAdminModule
   };
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
