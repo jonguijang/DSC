@@ -184,18 +184,11 @@
         <!-- 상하 흐름 제어 + BGM 재생 + [숨기기/보이기] 토글 (PC·모바일 한 줄 나란히 배치) -->
         <div class="px-2.5 sm:px-3 py-2 flex items-center justify-between gap-1.5 sm:gap-2 bg-gray-50/90 dark:bg-slate-900 border-t border-gray-100 dark:border-slate-800 shrink-0 flex-nowrap overflow-x-auto no-scrollbar">
           <div class="inline-flex items-center gap-0.5 sm:gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-lg border border-gray-200 dark:border-slate-700 shrink-0">
-            <button type="button" id="btn-dir-rev" onclick="setGalleryDirection(-1)"
-              class="px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold bg-navy text-white dark:bg-gold dark:text-navyDark transition whitespace-nowrap">
-              ▲ 위로
-            </button>
-            <button type="button" id="btn-dir-pause" onclick="setGalleryDirection(0)"
-              class="px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold text-gray-600 dark:text-slate-300 transition whitespace-nowrap">
-              ⏸ 정지
-            </button>
-            <button type="button" id="btn-dir-fwd" onclick="setGalleryDirection(1)"
-              class="px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold text-gray-600 dark:text-slate-300 transition whitespace-nowrap">
-              ▼ 아래로
-            </button>
+            <button type="button" id="gallery-motion-cycle-btn" onclick="cycleGalleryMotionMode()"
+             class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold bg-white dark:bg-slate-800 text-navy dark:text-slate-200 border-gray-200 dark:border-slate-700">
+            <span id="gallery-motion-cycle-icon">▲</span>
+            <span id="gallery-motion-cycle-label">위로</span>
+          </button>
           </div>
 
           <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -204,7 +197,10 @@
               <span id="bgm-icon">♪</span>
               <span id="bgm-label">BGM 재생</span>
             </button>
-
+            <button type="button" id="bgm-next-btn" onclick="playNextBgmTrack()" title="다음 BGM (우선순위 순환)"
+              class="inline-flex items-center justify-center px-2 py-1 rounded-lg border text-[11px] font-bold bg-white dark:bg-slate-800 text-navy dark:text-slate-200 border-gray-200 dark:border-slate-700">
+              ▶|
+            </button>
             <button type="button" id="video-stage-toggle-btn" onclick="toggleVideoStageVisibility()"
               class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-white dark:bg-slate-800 text-navy dark:text-slate-200 border border-gray-200 dark:border-slate-700 transition shrink-0 whitespace-nowrap touch-manipulation">
               <span id="video-stage-toggle-label">숨기기</span>

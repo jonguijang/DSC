@@ -33,6 +33,15 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+export function sortTracksByPriorityAsc(tracks = []) {
+  return [...tracks].sort((a, b) => {
+    const oa = Number(a.order ?? 999);
+    const ob = Number(b.order ?? 999);
+    if (oa !== ob) return oa - ob;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
 export function loadLocalBgmState() {
   let tracks = DEFAULT_BGM_TRACKS.map(t => ({ ...t }));
   try {
@@ -60,16 +69,17 @@ export function loadLocalBgmState() {
     selectedId = localStorage.getItem(BGM_LOCAL_SELECTED_KEY) || '';
   } catch (e) {}
 
-  const activeTrack = tracks.find(t => t.id === selectedId) || tracks[0];
+  const sorted = sortTracksByPriorityAsc(tracks);
+  const activeTrack = sorted.find(t => t.id === selectedId) || sorted[0];
   return {
-    tracks: tracks.sort((a, b) => a.order - b.order),
+    tracks: sorted,
     selectedId: activeTrack ? activeTrack.id : DEFAULT_BGM_TRACKS[0].id
   };
 }
 
 export function saveLocalBgmState(tracks, selectedId) {
   try {
-    localStorage.setItem(BGM_LOCAL_TRACKS_KEY, JSON.stringify(tracks));
+    localStorage.setItem(BGM_LOCAL_TRACKS_KEY, JSON.stringify(sortTracksByPriorityAsc(tracks)));
     if (selectedId) localStorage.setItem(BGM_LOCAL_SELECTED_KEY, selectedId);
   } catch (e) {}
 }
@@ -101,16 +111,16 @@ export async function fetchBgmTracksUnified() {
             order: Number(r['정렬순서'] ?? idx + 1) || idx + 1
           };
         })
-        .filter(t => t && t.active !== 'N')
-        .sort((a, b) => a.order - b.order);
+        .filter(t => t && t.active !== 'N');
 
-      if (mapped.length) {
-        const validSelected = mapped.some(t => t.id === localState.selectedId)
+      const sorted = sortTracksByPriorityAsc(mapped);
+      if (sorted.length) {
+        const validSelected = sorted.some(t => t.id === localState.selectedId)
           ? localState.selectedId
-          : mapped[0].id;
-        saveLocalBgmState(mapped, validSelected);
+          : sorted[0].id;
+        saveLocalBgmState(sorted, validSelected);
         return {
-          tracks: mapped,
+          tracks: sorted,
           selectedId: validSelected,
           isLive: true,
           sourceLabel: '통합DB (BGM_Tracks 시트)'
@@ -127,6 +137,16 @@ export async function fetchBgmTracksUnified() {
     isLive: false,
     sourceLabel: '로컬 캐시/기본 목록'
   };
+}
+
+function renderPriorityOptions(selectedOrder, maxCount = 10) {
+  const limit = Math.max(10, maxCount);
+  const options = [];
+  for (let i = 1; i <= limit; i++) {
+    const label = i === 1 ? '우선순위 1 (가장 낮음/시작)' : `우선순위 ${i}`;
+    options.push(`<option value="${i}" ${Number(selectedOrder) === i ? 'selected' : ''}>${label}</option>`);
+  }
+  return options.join('');
 }
 
 export class BgmAdminModule extends BaseModule {
@@ -147,8 +167,9 @@ export class BgmAdminModule extends BaseModule {
   renderBody(data) {
     const userLv = ROLE_LEVEL[state.currentRole] || 1;
     const isAdminLv5 = userLv >= 5;
-    const tracks = data.tracks || DEFAULT_BGM_TRACKS;
+    const tracks = sortTracksByPriorityAsc(data.tracks || DEFAULT_BGM_TRACKS);
     const activeTrack = tracks.find(t => t.id === data.selectedId) || tracks[0];
+    const nextOrderDefault = Math.min(10, tracks.length + 1);
 
     return `
       <div class="space-y-4 text-xs">
@@ -160,8 +181,8 @@ export class BgmAdminModule extends BaseModule {
             <div class="font-bold text-sm text-navy dark:text-white truncate mt-0.5">
               현재 선택곡: ${escapeHtml(activeTrack ? activeTrack.title : '')}
             </div>
-            <div class="text-[11px] font-mono text-gray-500">
-              YouTube ID: ${escapeHtml(activeTrack ? activeTrack.videoId : '')}
+            <div class="text-[11px] text-gray-500">
+              우선순위 순환: 낮은 번호(1) → 높은 번호 → 처음부터 반복 · ID: <span class="font-mono">${escapeHtml(activeTrack ? activeTrack.videoId : '')}</span>
             </div>
           </div>
           ${isAdminLv5 ? `
@@ -171,7 +192,7 @@ export class BgmAdminModule extends BaseModule {
             </button>
           ` : `
             <span class="px-2.5 py-1 rounded-lg bg-amber-100/80 dark:bg-amber-900/30 text-amber-900 dark:text-gold text-[11px] font-bold shrink-0">
-              🔒 추가·삭제는 Lv.5 전용
+              🔒 추가·변경·삭제는 Lv.5 전용
             </span>
           `}
         </div>
@@ -180,12 +201,14 @@ export class BgmAdminModule extends BaseModule {
           <form onsubmit="handleAddBgmTrackSubmit(event)" class="p-3.5 rounded-xl border border-gold/50 bg-amber-50/40 dark:bg-amber-950/15 space-y-2.5">
             <div class="font-bold text-xs text-navy dark:text-gold">👑 Lv.5 관리자 BGM 곡 추가 (BGM_Tracks)</div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input type="text" id="bgm-new-title" required placeholder="곡 제목 (예: 찬양 메들리)"
+              <input type="text" id="bgm-new-title" required placeholder="곡 제목 (예: 너는 내것이라)"
                 class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              <input type="text" id="bgm-new-url" required placeholder="유튜브 링크 또는 11자리 영상 ID"
+              <input type="text" id="bgm-new-url" required placeholder="유튜브 주소 또는 11자리 영상 ID"
                 class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              <input type="number" id="bgm-new-order" min="1" max="999" value="${tracks.length + 1}" placeholder="순서"
-                class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <select id="bgm-new-order"
+                class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold">
+                ${renderPriorityOptions(nextOrderDefault, tracks.length + 1)}
+              </select>
             </div>
             <button type="submit"
               class="w-full py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-xs transition">
@@ -194,28 +217,40 @@ export class BgmAdminModule extends BaseModule {
           </form>
         ` : `
           <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 text-[11px] text-gray-600 dark:text-slate-300">
-            등록된 BGM을 <strong>선택 재생</strong>할 수 있으며, 곡 <strong>추가 및 삭제</strong>는 <strong>Lv.5(관리자)</strong> 권한에서만 가능합니다.
+            등록된 BGM을 <strong>선택 재생</strong>하거나 다음 곡으로 순환 재생할 수 있으며, 곡 <strong>추가·우선순위 변경·삭제</strong>는 <strong>Lv.5(관리자)</strong> 권한에서만 가능합니다.
           </div>
         `}
 
         <div class="space-y-2">
-          <div class="font-bold text-xs text-navy dark:text-white">🎵 등록된 BGM 목록 (${tracks.length}곡)</div>
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-xs text-navy dark:text-white">🎵 등록된 BGM 목록 (${tracks.length}곡 · 우선순위 순)</span>
+            <button type="button" onclick="playNextBgmTrack()"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-skyBg dark:bg-slate-800 text-navy dark:text-gold border border-gray-200 dark:border-slate-700">
+              다음 곡 ▶
+            </button>
+          </div>
           <div class="space-y-1.5">
-            ${tracks.map(t => {
+            ${tracks.map((t, idx) => {
               const isSelected = activeTrack && t.id === activeTrack.id;
               return `
-                <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ${isSelected
+                <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border ${isSelected
                   ? 'bg-amber-50/80 dark:bg-amber-900/20 border-gold'
                   : 'bg-skyBg/60 dark:bg-slate-800/70 border-gray-200 dark:border-slate-700'}">
                   <div class="min-w-0 flex-1">
                     <div class="font-bold text-xs text-navy dark:text-white truncate">
-                      ${isSelected ? '▶ ' : '♪ '}${escapeHtml(t.title)}
+                      ${isSelected ? '▶ ' : `${idx + 1}. `}${escapeHtml(t.title)}
                     </div>
-                    <div class="text-[10px] font-mono text-gray-500 dark:text-slate-400 truncate">
-                      순서 ${t.order} · ID: ${escapeHtml(t.videoId)}
+                    <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">
+                      우선순위 ${t.order} · ID: <span class="font-mono">${escapeHtml(t.videoId)}</span>
                     </div>
                   </div>
-                  <div class="flex items-center gap-1 shrink-0">
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${isAdminLv5 ? `
+                      <select aria-label="우선순위 선택" onchange="updateBgmTrackOrder('${escapeHtml(t.id)}', this.value)"
+                        class="px-2 py-1 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-bold">
+                        ${renderPriorityOptions(t.order, tracks.length)}
+                      </select>
+                    ` : ''}
                     <button type="button" onclick="selectAndPlayBgmTrack('${escapeHtml(t.id)}')"
                       class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-navy dark:bg-gold text-white dark:text-navyDark">
                       선택 재생

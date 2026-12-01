@@ -43,6 +43,7 @@ import {
 import {
   DEFAULT_BGM_TRACKS,
   extractYouTubeVideoId,
+  sortTracksByPriorityAsc,
   loadLocalBgmState,
   saveLocalBgmState,
   fetchBgmTracksUnified
@@ -62,6 +63,10 @@ let activeBgmTrackId = '';
 let bgmPlaying = false;
 let videoStageVisible = false;
 
+// 슬라이드 동작 3단 사이클: 'up' (위로) -> 'down' (아래로) -> 'stop' (정지) -> 'up'
+const GALLERY_MOTION_CYCLE = ['up', 'down', 'stop'];
+let galleryMotionIndex = 0;
+
 let deferredPrompt = null;
 let lastCollapseTouchAt = 0;
 
@@ -78,14 +83,20 @@ function isBgmAdminLv5() {
   return (ROLE_LEVEL[state.currentRole] || 1) >= 5;
 }
 
-function requireBgmAdminLv5(actionName = 'BGM 추가/삭제') {
+function requireBgmAdminLv5(actionName = 'BGM 추가/수정/삭제') {
   if (isBgmAdminLv5()) return true;
   showToast(`🔒 ${actionName}는 Lv.5(관리자) 권한에서만 가능합니다.`);
   return false;
 }
 
+function getOrderedBgmTracks() {
+  bgmTracks = sortTracksByPriorityAsc(bgmTracks);
+  return bgmTracks;
+}
+
 function getActiveBgmTrack() {
-  return bgmTracks.find(t => t.id === activeBgmTrackId) || bgmTracks[0] || DEFAULT_BGM_TRACKS[0];
+  const ordered = getOrderedBgmTracks();
+  return ordered.find(t => t.id === activeBgmTrackId) || ordered[0] || DEFAULT_BGM_TRACKS[0];
 }
 
 function mountMediaIframeForTrack(track, shouldAutoplay = true) {
@@ -150,7 +161,7 @@ function syncMediaStageAndButtonUI() {
   }
 
   if (videoTitleLabel && track) {
-    videoTitleLabel.textContent = `▶ ${track.title} (${track.videoId})`;
+    videoTitleLabel.textContent = `▶ ${track.title} (우선순위 ${track.order})`;
   }
 
   if (videoHeader) {
@@ -198,6 +209,35 @@ function toggleBgmPlayback() {
   }
 }
 
+// 우선순위 가장 낮은 곡(1번/첫 항목) -> 높은 순 -> 마지막 곡 다음엔 다시 처음 곡으로 순환
+async function playNextBgmTrack() {
+  const ordered = getOrderedBgmTracks();
+  if (!ordered.length) return;
+
+  const currentIdx = ordered.findIndex(t => t.id === activeBgmTrackId);
+  const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % ordered.length : 0;
+  const nextTrack = ordered[nextIdx];
+  const wrappedAround = currentIdx >= 0 && nextIdx === 0;
+
+  activeBgmTrackId = nextTrack.id;
+  bgmPlaying = true;
+  saveLocalBgmState(ordered, activeBgmTrackId);
+  mountMediaIframeForTrack(nextTrack, true);
+  sendYouTubeCommand('playVideo');
+  syncMediaStageAndButtonUI();
+
+  const modalVisible = !document.getElementById('service-modal')?.classList.contains('hidden');
+  if (modalVisible) {
+    await openBgmManagerPage();
+  }
+
+  showToast(
+    wrappedAround
+      ? `↻ 첫 곡(우선순위 ${nextTrack.order})으로 순환 재생: '${nextTrack.title}'`
+      : `▶ 다음 곡(우선순위 ${nextTrack.order}): '${nextTrack.title}'`
+  );
+}
+
 function setVideoStageVisible(visible) {
   videoStageVisible = Boolean(visible);
   const track = getActiveBgmTrack();
@@ -218,15 +258,40 @@ function toggleVideoStageVisibility() {
   );
 }
 
+function syncGalleryMotionCycleUI() {
+  const mode = GALLERY_MOTION_CYCLE[galleryMotionIndex % GALLERY_MOTION_CYCLE.length];
+  const labelEl = document.getElementById('gallery-motion-cycle-label');
+  const iconEl = document.getElementById('gallery-motion-cycle-icon');
+
+  const meta = {
+    up: { icon: '▲', text: '위로', dir: -1 },
+    down: { icon: '▼', text: '아래로', dir: 1 },
+    stop: { icon: '❚❚', text: '정지', dir: 0 }
+  }[mode] || { icon: '▲', text: '위로', dir: -1 };
+
+  if (iconEl) iconEl.textContent = meta.icon;
+  if (labelEl) labelEl.textContent = meta.text;
+  return meta;
+}
+
+// 클릭 시: 위로 -> 아래로 -> 정지 -> 다시 위로 순환
+function cycleGalleryMotionMode() {
+  if (videoStageVisible) setVideoStageVisible(false);
+  galleryMotionIndex = (galleryMotionIndex + 1) % GALLERY_MOTION_CYCLE.length;
+  const meta = syncGalleryMotionCycleUI();
+  smoothVerticalSlider.setDirection(meta.dir);
+  showToast(`사진 슬라이드: ${meta.text}`);
+}
+
 async function initBgmTracksFromUnified() {
   const localInit = loadLocalBgmState();
-  bgmTracks = localInit.tracks;
-  activeBgmTrackId = localInit.selectedId;
+  bgmTracks = sortTracksByPriorityAsc(localInit.tracks);
+  activeBgmTrackId = localInit.selectedId || (bgmTracks[0] ? bgmTracks[0].id : '');
   syncMediaStageAndButtonUI();
 
   const synced = await fetchBgmTracksUnified();
-  bgmTracks = synced.tracks;
-  activeBgmTrackId = synced.selectedId;
+  bgmTracks = sortTracksByPriorityAsc(synced.tracks);
+  activeBgmTrackId = synced.selectedId || (bgmTracks[0] ? bgmTracks[0].id : '');
   syncMediaStageAndButtonUI();
 }
 
@@ -268,14 +333,46 @@ async function handleAddBgmTrackSubmit(e) {
     }
   }
 
-  bgmTracks = [...bgmTracks, newTrack].sort((a, b) => a.order - b.order);
+  bgmTracks = sortTracksByPriorityAsc([...bgmTracks, newTrack]);
   activeBgmTrackId = newTrack.id;
   bgmPlaying = true;
   saveLocalBgmState(bgmTracks, activeBgmTrackId);
   mountMediaIframeForTrack(newTrack, true);
   syncMediaStageAndButtonUI();
   await openBgmManagerPage();
-  showToast(`♪ '${newTrack.title}' 곡을 추가했습니다.`);
+  showToast(`♪ '${newTrack.title}' (우선순위 ${orderVal}) 곡을 추가했습니다.`);
+}
+
+async function updateBgmTrackOrder(trackId, nextOrderRaw) {
+  if (!requireBgmAdminLv5('BGM 우선순위 변경')) {
+    await openBgmManagerPage();
+    return;
+  }
+
+  const nextOrder = Math.max(1, Number(nextOrderRaw) || 1);
+  const target = bgmTracks.find(t => t.id === trackId);
+  if (!target) return;
+
+  if (state.currentIdToken) {
+    const res = await callApi('updateRow', {
+      sheetName: 'BGM_Tracks',
+      keyField: 'Track_ID',
+      keyValue: target.id,
+      updates: { '정렬순서': nextOrder }
+    });
+    if (!res || !res.ok) {
+      alert('BGM_Tracks 우선순위 저장 오류: ' + ((res && res.error) || '시트 권한을 확인해 주세요.'));
+      await openBgmManagerPage();
+      return;
+    }
+  }
+
+  target.order = nextOrder;
+  bgmTracks = sortTracksByPriorityAsc(bgmTracks);
+  saveLocalBgmState(bgmTracks, activeBgmTrackId);
+  syncMediaStageAndButtonUI();
+  await openBgmManagerPage();
+  showToast(`'${target.title}' 우선순위를 ${nextOrder}로 변경했습니다.`);
 }
 
 async function selectAndPlayBgmTrack(trackId) {
@@ -310,7 +407,7 @@ async function deleteBgmTrack(trackId) {
     }
   }
 
-  bgmTracks = bgmTracks.filter(t => t.id !== trackId);
+  bgmTracks = sortTracksByPriorityAsc(bgmTracks.filter(t => t.id !== trackId));
   if (activeBgmTrackId === trackId) {
     activeBgmTrackId = bgmTracks[0].id;
     mountMediaIframeForTrack(getActiveBgmTrack(), bgmPlaying || videoStageVisible);
@@ -731,10 +828,12 @@ Object.assign(window, {
   openNoticesModal: () => openNoticesModal(state),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
   toggleBgmPlayback,
+  playNextBgmTrack,
   toggleVideoStageVisibility,
   setVideoStageVisible,
   openBgmManagerModal: openBgmManagerPage,
   handleAddBgmTrackSubmit,
+  updateBgmTrackOrder,
   selectAndPlayBgmTrack,
   deleteBgmTrack,
   resetDefaultBgmTracks,
@@ -758,6 +857,7 @@ Object.assign(window, {
     if (videoStageVisible) setVideoStageVisible(false);
     smoothVerticalSlider.step(d);
   },
+  cycleGalleryMotionMode,
   setGalleryDirection: d => {
     if (videoStageVisible && d !== 0) setVideoStageVisible(false);
     smoothVerticalSlider.setDirection(d);
@@ -777,6 +877,8 @@ async function init() {
   applyMainChromeCollapse();
   bgmPlaying = false;
   videoStageVisible = false;
+  galleryMotionIndex = 0;
+  syncGalleryMotionCycleUI();
   await initBgmTracksFromUnified();
   allMenuExpanded = false;
   applyAllTabMode();
