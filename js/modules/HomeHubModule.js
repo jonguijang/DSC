@@ -591,10 +591,6 @@ export function renderHubThreeItemsView(el, state) {
         <h2 class="font-bold text-sm text-navy dark:text-white truncate">📌 교회 주요 안내</h2>
         <p class="text-[11px] text-gray-500 dark:text-slate-400 truncate">즐겨찾기메뉴를 한 번 더 누르면 즐겨찾기메뉴로 돌아갑니다</p>
       </div>
-      <button type="button" onclick="setMyTabSubMode('favorites')"
-        class="px-2.5 py-1 rounded-lg bg-skyBg dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold border border-gray-200 dark:border-slate-700 shrink-0">
-        ⭐ 즐겨찾기보기
-      </button>
     </div>
 
     <div class="space-y-3">
@@ -711,3 +707,4 @@ export function renderHubThreeItemsView(el, state) {
       </div>
     </div>`;
 }
+```[cite: 17]
