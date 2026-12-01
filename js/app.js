@@ -19,7 +19,6 @@ import {
 } from './modules/AttendanceModule.js';
 import {
   smoothVerticalSlider,
-  toggleAlbumBgm,
   getUpcomingWorshipSlots,
   updateCountdown,
   bindVerticalSwipe,
@@ -49,8 +48,12 @@ const ALBUM_BGM_VIDEO_ID = 'aWzWjHUfpvU';
 let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
 let mainChromeCollapsed = false;
-// 기본값 false: 숨기기(사진보임), true: 보이기(유튜브영상보임)
+
+// BGM 재생 기본 ON
+let bgmEnabled = true;
+// 유튜브 영상 화면 '숨기기(사진보임)' 기본 ON (true일 때 유튜브 영상 보임)
 let videoStageVisible = false;
+
 let deferredPrompt = null;
 let lastCollapseTouchAt = 0;
 
@@ -63,46 +66,107 @@ function showToast(msg) {
   window.__dscToast = setTimeout(() => el.classList.add('hidden'), 2500);
 }
 
-function syncVideoStageUI() {
-  const stage = document.getElementById('bgm-video-stage');
-  const wrap = document.getElementById('bgm-video-frame-wrap');
-  const label = document.getElementById('video-stage-toggle-label');
-  const btn = document.getElementById('video-stage-toggle-btn');
+function clearBgmIframe() {
+  const wrap = document.getElementById('bgm-iframe-wrap');
+  if (wrap) wrap.innerHTML = '';
+}
+
+function mountBgmIframe() {
+  const wrap = document.getElementById('bgm-iframe-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = `<iframe
+    src="https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=1&loop=1&playlist=${ALBUM_BGM_VIDEO_ID}&playsinline=1&rel=0"
+    title="다산교회 BGM"
+    class="w-1 h-1 border-0"
+    allow="autoplay; encrypted-media"></iframe>`;
+}
+
+// 유튜브 영상 화면이 보일 때는 BGM을 반드시 꺼서 음악 중복을 막음
+function syncBgmAndVideoPlayback() {
+  const icon = document.getElementById('bgm-icon');
+  const label = document.getElementById('bgm-label');
+  const btn = document.getElementById('bgm-toggle-btn');
+  const videoStage = document.getElementById('bgm-video-stage');
+  const videoWrap = document.getElementById('bgm-video-frame-wrap');
+  const videoLabel = document.getElementById('video-stage-toggle-label');
+  const videoBtn = document.getElementById('video-stage-toggle-btn');
 
   if (videoStageVisible) {
-    if (stage) stage.classList.remove('hidden');
-    if (wrap && !wrap.querySelector('iframe')) {
-      wrap.innerHTML = `<iframe
+    // 1) 유튜브 영상 표시: BGM 정지 & 비움
+    clearBgmIframe();
+    if (videoStage) videoStage.classList.remove('hidden');
+    if (videoWrap && !videoWrap.querySelector('iframe')) {
+      videoWrap.innerHTML = `<iframe
         src="https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=1&playsinline=1&rel=0"
         title="다산교회 유튜브 영상"
         class="w-full h-full border-0"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
         allowfullscreen></iframe>`;
     }
-    if (label) label.textContent = '보이기';
-    if (btn) {
-      btn.classList.add('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
-      btn.classList.remove('bg-white', 'dark:bg-slate-800', 'text-navy', 'dark:text-slate-200');
+    if (videoLabel) videoLabel.textContent = '보이기';
+    if (videoBtn) {
+      videoBtn.classList.add('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
+      videoBtn.classList.remove('bg-white', 'dark:bg-slate-800', 'text-navy', 'dark:text-slate-200');
     }
-  } else {
-    if (wrap) wrap.innerHTML = '';
-    if (stage) stage.classList.add('hidden');
-    if (label) label.textContent = '숨기기';
+    if (icon) icon.textContent = '♪';
+    if (label) label.textContent = 'BGM 정지됨';
     if (btn) {
       btn.classList.remove('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
-      btn.classList.add('bg-white', 'dark:bg-slate-800', 'text-navy', 'dark:text-slate-200');
+      btn.classList.add('opacity-70');
+    }
+  } else {
+    // 2) 유튜브 영상 숨김(사진 화면 표시): BGM 설정(bgmEnabled)에 따라 재생/정지
+    if (videoWrap) videoWrap.innerHTML = '';
+    if (videoStage) videoStage.classList.add('hidden');
+    if (videoLabel) videoLabel.textContent = '숨기기';
+    if (videoBtn) {
+      videoBtn.classList.remove('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
+      videoBtn.classList.add('bg-white', 'dark:bg-slate-800', 'text-navy', 'dark:text-slate-200');
+    }
+
+    if (bgmEnabled) {
+      mountBgmIframe();
+      if (icon) icon.textContent = '♪';
+      if (label) label.textContent = 'BGM 재생중';
+      if (btn) {
+        btn.classList.add('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
+        btn.classList.remove('opacity-70');
+      }
+    } else {
+      clearBgmIframe();
+      if (icon) icon.textContent = '♪';
+      if (label) label.textContent = 'BGM 재생';
+      if (btn) {
+        btn.classList.remove('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
+        btn.classList.remove('opacity-70');
+      }
     }
   }
 }
 
+function toggleBgmPlayback() {
+  if (videoStageVisible) {
+    // 유튜브 영상 화면 중에는 영상 자체 오디오만 나오도록 BGM 중복 재생 차단
+    showToast('유튜브 영상 화면 재생 중에는 BGM이 중복으로 나오지 않습니다.');
+    return;
+  }
+  bgmEnabled = !bgmEnabled;
+  syncBgmAndVideoPlayback();
+  showToast(bgmEnabled ? '♪ BGM을 재생합니다.' : 'BGM을 일시정지했습니다.');
+}
+
 function setVideoStageVisible(visible) {
   videoStageVisible = Boolean(visible);
-  syncVideoStageUI();
+  syncBgmAndVideoPlayback();
 }
 
 function toggleVideoStageVisibility() {
   setVideoStageVisible(!videoStageVisible);
-  showToast(videoStageVisible ? '보이기: 유튜브 영상을 표시합니다.' : '숨기기: 사진 화면을 표시합니다.');
+  if (videoStageVisible) {
+    showToast('보이기: 유튜브 영상을 표시합니다 (BGM 자동 정지).');
+  } else {
+    showToast(bgmEnabled ? '숨기기: 사진 화면을 표시하고 BGM을 재생합니다.' : '숨기기: 사진 화면을 표시합니다.');
+  }
 }
 
 function readMainChromeCollapsed() {
@@ -485,6 +549,16 @@ window.addEventListener('beforeinstallprompt', e => {
   deferredPrompt = e;
 });
 
+// 브라우저 자동재생 정책으로 최초 진입 시 BGM 음성이 보류된 경우, 첫 클릭/터치 시 BGM 재생 보장
+window.addEventListener('pointerdown', () => {
+  if (bgmEnabled && !videoStageVisible) {
+    const wrap = document.getElementById('bgm-iframe-wrap');
+    if (wrap && !wrap.querySelector('iframe')) {
+      mountBgmIframe();
+    }
+  }
+}, { once: true });
+
 Object.assign(window, {
   toggleTheme,
   toggleMainChromeCollapse,
@@ -504,7 +578,7 @@ Object.assign(window, {
   },
   openNoticesModal: () => openNoticesModal(state),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
-  toggleAlbumBgm: () => toggleAlbumBgm(showToast),
+  toggleBgmPlayback,
   toggleVideoStageVisibility,
   setVideoStageVisible,
   openWorshipReserveForm,
@@ -544,8 +618,9 @@ function init() {
   bindHeaderCollapseButton();
   mainChromeCollapsed = readMainChromeCollapsed();
   applyMainChromeCollapse();
+  bgmEnabled = true;
   videoStageVisible = false;
-  syncVideoStageUI();
+  syncBgmAndVideoPlayback();
   allMenuExpanded = false;
   applyAllTabMode();
   smoothVerticalSlider.renderImmediate();
