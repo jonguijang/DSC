@@ -9,7 +9,7 @@
   "lang": "ko",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%231a252f'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='84' fill='%23d4af37' font-family='sans-serif' font-weight='bold'%3E다산%3C/text%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%231a252f'/%3E%3Crect x='24' y='24' width='144' height='144' rx='12' fill='none' stroke='%23d4af37' stroke-width='4'/%3E%3Ctext x='96' y='88' dominant-baseline='middle' text-anchor='middle' font-size='44' fill='%23d4af37' font-family='sans-serif' font-weight='bold'%3E다산%3C/text%3E%3Ctext x='96' y='130' dominant-baseline='middle' text-anchor='middle' font-size='18' letter-spacing='3' fill='%23eef2f5' font-family='sans-serif' font-weight='bold'%3EDSC%3C/text%3E%3C/svg%3E",
       "sizes": "192x192",
       "type": "image/svg+xml",
       "purpose": "any maskable"

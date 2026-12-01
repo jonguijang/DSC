@@ -13,6 +13,7 @@ import {
   openDscAccountGuideModal,
   closeDscAccountGuideModal
 } from './core/sessionAuth.js';
+import { getViewMode } from './core/state.js';
 import { TalentModule } from './modules/TalentModule.js';
 import {
   filterAttendanceRecords,
@@ -30,7 +31,6 @@ import {
 import {
   PORTAL_SERVICES,
   closeServiceModal,
-  openBgmManagerPage,
   openWorshipReserveForm,
   handleWorshipReserveSubmit,
   handleTalentSubmit,
@@ -42,6 +42,7 @@ import {
   handleAttendanceSubmit
 } from './modules/ServiceLauncherModule.js';
 import {
+  BgmAdminModule,
   DEFAULT_BGM_TRACKS,
   extractYouTubeVideoId,
   sortTracksByPriorityAsc,
@@ -49,8 +50,6 @@ import {
   saveLocalBgmState,
   fetchBgmTracksUnified
 } from './modules/BgmAdminModule.js';
-
-
 
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
@@ -194,6 +193,49 @@ function syncMediaStageAndButtonUI() {
   }
 }
 
+function syncBgmPlaylistFromManager(nextTracks, nextSelectedId = '') {
+  const ordered = sortTracksByPriorityAsc(
+    Array.isArray(nextTracks) && nextTracks.length ? nextTracks : DEFAULT_BGM_TRACKS
+  );
+  const hasSelected = ordered.some(t => t.id === nextSelectedId);
+  const currentValid = ordered.some(t => t.id === activeBgmTrackId);
+
+  bgmTracks = ordered;
+  if (hasSelected) {
+    activeBgmTrackId = nextSelectedId;
+  } else if (!currentValid) {
+    activeBgmTrackId = ordered[0] ? ordered[0].id : '';
+  }
+
+  saveLocalBgmState(bgmTracks, activeBgmTrackId);
+  const activeTrack = getActiveBgmTrack();
+  if (activeTrack) {
+    mountMediaIframeForTrack(activeTrack, bgmPlaying || videoStageVisible);
+  }
+  syncMediaStageAndButtonUI();
+}
+
+async function openBgmManagerPage() {
+  const modal = document.getElementById('service-modal');
+  const body = document.getElementById('modal-body');
+  if (!modal || !body) return;
+
+  document.getElementById('modal-icon').textContent = '🎵';
+  document.getElementById('modal-title').textContent = 'BGM 관리 페이지';
+  document.getElementById('modal-subtitle').textContent = '통합DB(BGM_Tracks) · 추가/삭제는 Lv.5 관리자 전용';
+  body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ BGM 목록을 불러오는 중...</div>`;
+  modal.classList.remove('hidden');
+
+  const synced = await fetchBgmTracksUnified();
+  syncBgmPlaylistFromManager(synced.tracks, synced.selectedId);
+
+  const mod = new BgmAdminModule({ viewMode: getViewMode() });
+  body.innerHTML = await mod.renderHtml();
+  if (typeof mod.bindEvents === 'function') {
+    mod.bindEvents(body);
+  }
+}
+
 function toggleBgmPlayback() {
   const track = getActiveBgmTrack();
   mountMediaIframeForTrack(track, true);
@@ -290,9 +332,7 @@ async function initBgmTracksFromUnified() {
   syncMediaStageAndButtonUI();
 
   const synced = await fetchBgmTracksUnified();
-  bgmTracks = sortTracksByPriorityAsc(synced.tracks);
-  activeBgmTrackId = synced.selectedId || (bgmTracks[0] ? bgmTracks[0].id : '');
-  syncMediaStageAndButtonUI();
+  syncBgmPlaylistFromManager(synced.tracks, synced.selectedId);
 }
 
 async function handleAddBgmTrackSubmit(e) {
@@ -333,12 +373,10 @@ async function handleAddBgmTrackSubmit(e) {
     }
   }
 
-  bgmTracks = sortTracksByPriorityAsc([...bgmTracks, newTrack]);
+  const updated = sortTracksByPriorityAsc([...bgmTracks, newTrack]);
   activeBgmTrackId = newTrack.id;
   bgmPlaying = true;
-  saveLocalBgmState(bgmTracks, activeBgmTrackId);
-  mountMediaIframeForTrack(newTrack, true);
-  syncMediaStageAndButtonUI();
+  syncBgmPlaylistFromManager(updated, newTrack.id);
   await openBgmManagerPage();
   showToast(`♪ '${newTrack.title}' (순서 ${orderVal}) 곡을 추가했습니다.`);
 }
@@ -368,9 +406,7 @@ async function updateBgmTrackOrder(trackId, nextOrderRaw) {
   }
 
   target.order = nextOrder;
-  bgmTracks = sortTracksByPriorityAsc(bgmTracks);
-  saveLocalBgmState(bgmTracks, activeBgmTrackId);
-  syncMediaStageAndButtonUI();
+  syncBgmPlaylistFromManager(bgmTracks, activeBgmTrackId);
   await openBgmManagerPage();
   showToast(`'${target.title}' 순서를 ${nextOrder}로 변경했습니다.`);
 }
@@ -380,9 +416,7 @@ async function selectAndPlayBgmTrack(trackId) {
   if (!found) return;
   activeBgmTrackId = found.id;
   bgmPlaying = true;
-  saveLocalBgmState(bgmTracks, activeBgmTrackId);
-  mountMediaIframeForTrack(found, true);
-  syncMediaStageAndButtonUI();
+  syncBgmPlaylistFromManager(bgmTracks, found.id);
   await openBgmManagerPage();
   showToast(`♪ '${found.title}'을 재생합니다.`);
 }
@@ -415,24 +449,16 @@ async function deleteBgmTrack(trackId) {
   }
 
   const remaining = sortTracksByPriorityAsc(currentList.filter(t => t.id !== trackId));
-  bgmTracks = remaining;
-  if (activeBgmTrackId === trackId) {
-    activeBgmTrackId = remaining[0].id;
-    mountMediaIframeForTrack(getActiveBgmTrack(), bgmPlaying || videoStageVisible);
-  }
-  saveLocalBgmState(bgmTracks, activeBgmTrackId);
-  syncMediaStageAndButtonUI();
+  const nextSelectedId = activeBgmTrackId === trackId ? remaining[0].id : activeBgmTrackId;
+  syncBgmPlaylistFromManager(remaining, nextSelectedId);
   await openBgmManagerPage();
   showToast(`'${target.title}'을 삭제했습니다.`);
 }
 
 async function resetDefaultBgmTracks() {
   if (!requireBgmAdminLv5('기본목록 복원')) return;
-  bgmTracks = DEFAULT_BGM_TRACKS.map(t => ({ ...t }));
-  activeBgmTrackId = bgmTracks[0].id;
-  saveLocalBgmState(bgmTracks, activeBgmTrackId);
-  mountMediaIframeForTrack(getActiveBgmTrack(), bgmPlaying || videoStageVisible);
-  syncMediaStageAndButtonUI();
+  const defaults = DEFAULT_BGM_TRACKS.map(t => ({ ...t }));
+  syncBgmPlaylistFromManager(defaults, defaults[0].id);
   await openBgmManagerPage();
   showToast('기본 BGM 목록으로 복원했습니다.');
 }
