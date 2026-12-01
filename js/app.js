@@ -63,7 +63,6 @@ let activeBgmTrackId = '';
 let bgmPlaying = false;
 let videoStageVisible = false;
 
-// 슬라이드 동작 3단 사이클: 'up' (위로) -> 'down' (아래로) -> 'stop' (정지) -> 'up'
 const GALLERY_MOTION_CYCLE = ['up', 'down', 'stop'];
 let galleryMotionIndex = 0;
 
@@ -161,7 +160,7 @@ function syncMediaStageAndButtonUI() {
   }
 
   if (videoTitleLabel && track) {
-    videoTitleLabel.textContent = `▶ ${track.title} (우선순위 ${track.order})`;
+    videoTitleLabel.textContent = `▶ ${track.title} (순서 ${track.order})`;
   }
 
   if (videoHeader) {
@@ -209,7 +208,6 @@ function toggleBgmPlayback() {
   }
 }
 
-// 우선순위 가장 낮은 곡(1번/첫 항목) -> 높은 순 -> 마지막 곡 다음엔 다시 처음 곡으로 순환
 async function playNextBgmTrack() {
   const ordered = getOrderedBgmTracks();
   if (!ordered.length) return;
@@ -233,8 +231,8 @@ async function playNextBgmTrack() {
 
   showToast(
     wrappedAround
-      ? `↻ 첫 곡(우선순위 ${nextTrack.order})으로 순환 재생: '${nextTrack.title}'`
-      : `▶ 다음 곡(우선순위 ${nextTrack.order}): '${nextTrack.title}'`
+      ? `↻ 첫 곡(순서 ${nextTrack.order})으로 순환 재생: '${nextTrack.title}'`
+      : `▶ 다음 곡(순서 ${nextTrack.order}): '${nextTrack.title}'`
   );
 }
 
@@ -274,7 +272,6 @@ function syncGalleryMotionCycleUI() {
   return meta;
 }
 
-// 클릭 시: 위로 -> 아래로 -> 정지 -> 다시 위로 순환
 function cycleGalleryMotionMode() {
   if (videoStageVisible) setVideoStageVisible(false);
   galleryMotionIndex = (galleryMotionIndex + 1) % GALLERY_MOTION_CYCLE.length;
@@ -340,11 +337,11 @@ async function handleAddBgmTrackSubmit(e) {
   mountMediaIframeForTrack(newTrack, true);
   syncMediaStageAndButtonUI();
   await openBgmManagerPage();
-  showToast(`♪ '${newTrack.title}' (우선순위 ${orderVal}) 곡을 추가했습니다.`);
+  showToast(`♪ '${newTrack.title}' (순서 ${orderVal}) 곡을 추가했습니다.`);
 }
 
 async function updateBgmTrackOrder(trackId, nextOrderRaw) {
-  if (!requireBgmAdminLv5('BGM 우선순위 변경')) {
+  if (!requireBgmAdminLv5('BGM 순서 변경')) {
     await openBgmManagerPage();
     return;
   }
@@ -361,7 +358,7 @@ async function updateBgmTrackOrder(trackId, nextOrderRaw) {
       updates: { '정렬순서': nextOrder }
     });
     if (!res || !res.ok) {
-      alert('BGM_Tracks 우선순위 저장 오류: ' + ((res && res.error) || '시트 권한을 확인해 주세요.'));
+      alert('BGM_Tracks 순서 저장 오류: ' + ((res && res.error) || '시트 권한을 확인해 주세요.'));
       await openBgmManagerPage();
       return;
     }
@@ -372,7 +369,7 @@ async function updateBgmTrackOrder(trackId, nextOrderRaw) {
   saveLocalBgmState(bgmTracks, activeBgmTrackId);
   syncMediaStageAndButtonUI();
   await openBgmManagerPage();
-  showToast(`'${target.title}' 우선순위를 ${nextOrder}로 변경했습니다.`);
+  showToast(`'${target.title}' 순서를 ${nextOrder}로 변경했습니다.`);
 }
 
 async function selectAndPlayBgmTrack(trackId) {
@@ -389,33 +386,41 @@ async function selectAndPlayBgmTrack(trackId) {
 
 async function deleteBgmTrack(trackId) {
   if (!requireBgmAdminLv5('BGM 곡 삭제')) return;
-  if (bgmTracks.length <= 1) {
-    showToast('최소 1곡 이상 남아 있어야 합니다.');
+
+  const currentList = getOrderedBgmTracks();
+  if (currentList.length <= 1) {
+    showToast(`현재 ${currentList.length}곡만 있어 삭제할 수 없습니다 (1곡 이상 필요).`);
     return;
   }
 
-  const target = bgmTracks.find(t => t.id === trackId);
-  if (state.currentIdToken && target) {
+  const target = currentList.find(t => t.id === trackId);
+  if (!target) {
+    showToast('삭제할 곡을 찾지 못했습니다.');
+    return;
+  }
+
+  if (state.currentIdToken) {
     const res = await callApi('deleteRow', {
       sheetName: 'BGM_Tracks',
       keyField: 'Track_ID',
       keyValue: target.id
     });
     if (!res || !res.ok) {
-      alert('BGM_Tracks 삭제 오류: ' + ((res && res.error) || '시트 권한을 확인해 주세요.'));
+      alert('BGM_Tracks 삭제 오류: ' + ((res && res.error) || '시트 권한 또는 키 값을 확인해 주세요.'));
       return;
     }
   }
 
-  bgmTracks = sortTracksByPriorityAsc(bgmTracks.filter(t => t.id !== trackId));
+  const remaining = sortTracksByPriorityAsc(currentList.filter(t => t.id !== trackId));
+  bgmTracks = remaining;
   if (activeBgmTrackId === trackId) {
-    activeBgmTrackId = bgmTracks[0].id;
+    activeBgmTrackId = remaining[0].id;
     mountMediaIframeForTrack(getActiveBgmTrack(), bgmPlaying || videoStageVisible);
   }
   saveLocalBgmState(bgmTracks, activeBgmTrackId);
   syncMediaStageAndButtonUI();
   await openBgmManagerPage();
-  showToast(`'${target ? target.title : '곡'}'을 삭제했습니다.`);
+  showToast(`'${target.title}'을 삭제했습니다.`);
 }
 
 async function resetDefaultBgmTracks() {

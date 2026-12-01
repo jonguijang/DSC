@@ -175,10 +175,10 @@ export class BgmAdminModule extends BaseModule {
       <div class="space-y-4 text-xs">
         <div class="p-3 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
-            <div class="text-[11px] text-gray-500 dark:text-slate-400">
+            <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate">
               ${escapeHtml(data.sourceLabel)} · Lv.${userLv} (${escapeHtml(state.currentRole)})
             </div>
-            <div class="font-bold text-sm text-navy dark:text-white break-words mt-0.5">
+            <div class="font-bold text-sm text-navy dark:text-white truncate mt-0.5">
               현재 선택곡: ${escapeHtml(activeTrack ? activeTrack.title : '')}
             </div>
             <div class="text-[11px] text-gray-500 truncate">
@@ -235,14 +235,12 @@ export class BgmAdminModule extends BaseModule {
                 <div class="p-2.5 rounded-xl border space-y-2 ${isSelected
                   ? 'bg-amber-50/80 dark:bg-amber-900/20 border-gold'
                   : 'bg-skyBg/60 dark:bg-slate-800/70 border-gray-200 dark:border-slate-700'}">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0 flex-1">
-                      <div class="font-bold text-[13px] text-navy dark:text-white break-words leading-snug">
-                        ${isSelected ? '▶ ' : ''}${escapeHtml(t.title)}
-                      </div>
-                      <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">
-                        순서 ${t.order} · <span class="font-mono">${escapeHtml(t.videoId)}</span>
-                      </div>
+                  <div class="min-w-0">
+                    <div class="font-bold text-[13px] text-navy dark:text-white truncate">
+                      ${isSelected ? '▶ ' : ''}${escapeHtml(t.title)}
+                    </div>
+                    <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate mt-0.5">
+                      순서 ${t.order} · <span class="font-mono">${escapeHtml(t.videoId)}</span>
                     </div>
                   </div>
                   <div class="flex items-center justify-end gap-1.5">
