@@ -139,12 +139,12 @@ export async function fetchBgmTracksUnified() {
   };
 }
 
-function renderPriorityOptions(selectedOrder, maxCount = 10) {
-  const limit = Math.max(10, maxCount);
+function renderPriorityNumberOptions(selectedOrder, maxCount = 10) {
+  const currentNum = Math.max(1, Number(selectedOrder) || 1);
+  const limit = Math.max(10, maxCount, currentNum);
   const options = [];
   for (let i = 1; i <= limit; i++) {
-    const label = i === 1 ? '우선순위 1 (가장 낮음/시작)' : `우선순위 ${i}`;
-    options.push(`<option value="${i}" ${Number(selectedOrder) === i ? 'selected' : ''}>${label}</option>`);
+    options.push(`<option value="${i}" ${currentNum === i ? 'selected' : ''}>${i}</option>`);
   }
   return options.join('');
 }
@@ -174,15 +174,15 @@ export class BgmAdminModule extends BaseModule {
     return `
       <div class="space-y-4 text-xs">
         <div class="p-3 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
-          <div class="min-w-0">
+          <div class="min-w-0 flex-1">
             <div class="text-[11px] text-gray-500 dark:text-slate-400">
-              ${escapeHtml(data.sourceLabel)} · 현재 권한: <strong>Lv.${userLv} (${escapeHtml(state.currentRole)})</strong>
+              ${escapeHtml(data.sourceLabel)} · Lv.${userLv} (${escapeHtml(state.currentRole)})
             </div>
-            <div class="font-bold text-sm text-navy dark:text-white truncate mt-0.5">
+            <div class="font-bold text-sm text-navy dark:text-white break-words mt-0.5">
               현재 선택곡: ${escapeHtml(activeTrack ? activeTrack.title : '')}
             </div>
-            <div class="text-[11px] text-gray-500">
-              우선순위 순환: 낮은 번호(1) → 높은 번호 → 처음부터 반복 · ID: <span class="font-mono">${escapeHtml(activeTrack ? activeTrack.videoId : '')}</span>
+            <div class="text-[11px] text-gray-500 truncate">
+              순환: 낮은 번호 → 높은 번호 → 처음 · ID: <span class="font-mono">${escapeHtml(activeTrack ? activeTrack.videoId : '')}</span>
             </div>
           </div>
           ${isAdminLv5 ? `
@@ -192,72 +192,76 @@ export class BgmAdminModule extends BaseModule {
             </button>
           ` : `
             <span class="px-2.5 py-1 rounded-lg bg-amber-100/80 dark:bg-amber-900/30 text-amber-900 dark:text-gold text-[11px] font-bold shrink-0">
-              🔒 추가·변경·삭제는 Lv.5 전용
+              🔒 Lv.5 전용
             </span>
           `}
         </div>
 
         ${isAdminLv5 ? `
-          <form onsubmit="handleAddBgmTrackSubmit(event)" class="p-3.5 rounded-xl border border-gold/50 bg-amber-50/40 dark:bg-amber-950/15 space-y-2.5">
-            <div class="font-bold text-xs text-navy dark:text-gold">👑 Lv.5 관리자 BGM 곡 추가 (BGM_Tracks)</div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input type="text" id="bgm-new-title" required placeholder="곡 제목 (예: 너는 내것이라)"
-                class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              <input type="text" id="bgm-new-url" required placeholder="유튜브 주소 또는 11자리 영상 ID"
-                class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-              <select id="bgm-new-order"
-                class="sm:col-span-1 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold">
-                ${renderPriorityOptions(nextOrderDefault, tracks.length + 1)}
-              </select>
+          <form onsubmit="handleAddBgmTrackSubmit(event)" class="p-3 rounded-xl border border-gold/50 bg-amber-50/40 dark:bg-amber-950/15 space-y-2">
+            <div class="font-bold text-xs text-navy dark:text-gold">👑 Lv.5 관리자 BGM 곡 추가</div>
+            <input type="text" id="bgm-new-title" required placeholder="곡 제목 (예: 너는 내것이라)"
+              class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <div class="grid grid-cols-3 gap-2">
+              <input type="text" id="bgm-new-url" required placeholder="유튜브 주소 또는 영상 ID"
+                class="col-span-2 w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <div class="flex items-center gap-1">
+                <span class="text-[11px] font-bold text-gray-500 dark:text-slate-400 shrink-0">순서</span>
+                <select id="bgm-new-order" aria-label="우선순위 번호"
+                  class="w-full px-2 py-2 rounded-lg border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold">
+                  ${renderPriorityNumberOptions(nextOrderDefault, tracks.length + 1)}
+                </select>
+              </div>
             </div>
             <button type="submit"
               class="w-full py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-xs transition">
               BGM 목록에 추가 및 저장
             </button>
           </form>
-        ` : `
-          <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 text-[11px] text-gray-600 dark:text-slate-300">
-            등록된 BGM을 <strong>선택 재생</strong>하거나 다음 곡으로 순환 재생할 수 있으며, 곡 <strong>추가·우선순위 변경·삭제</strong>는 <strong>Lv.5(관리자)</strong> 권한에서만 가능합니다.
-          </div>
-        `}
+        ` : ''}
 
         <div class="space-y-2">
           <div class="flex items-center justify-between">
-            <span class="font-bold text-xs text-navy dark:text-white">🎵 등록된 BGM 목록 (${tracks.length}곡 · 우선순위 순)</span>
+            <span class="font-bold text-xs text-navy dark:text-white">🎵 등록된 BGM 목록 (${tracks.length}곡)</span>
             <button type="button" onclick="playNextBgmTrack()"
               class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-skyBg dark:bg-slate-800 text-navy dark:text-gold border border-gray-200 dark:border-slate-700">
               다음 곡 ▶
             </button>
           </div>
           <div class="space-y-1.5">
-            ${tracks.map((t, idx) => {
+            ${tracks.map(t => {
               const isSelected = activeTrack && t.id === activeTrack.id;
               return `
-                <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border ${isSelected
+                <div class="p-2.5 rounded-xl border space-y-2 ${isSelected
                   ? 'bg-amber-50/80 dark:bg-amber-900/20 border-gold'
                   : 'bg-skyBg/60 dark:bg-slate-800/70 border-gray-200 dark:border-slate-700'}">
-                  <div class="min-w-0 flex-1">
-                    <div class="font-bold text-xs text-navy dark:text-white truncate">
-                      ${isSelected ? '▶ ' : `${idx + 1}. `}${escapeHtml(t.title)}
-                    </div>
-                    <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">
-                      우선순위 ${t.order} · ID: <span class="font-mono">${escapeHtml(t.videoId)}</span>
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="font-bold text-[13px] text-navy dark:text-white break-words leading-snug">
+                        ${isSelected ? '▶ ' : ''}${escapeHtml(t.title)}
+                      </div>
+                      <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-0.5">
+                        순서 ${t.order} · <span class="font-mono">${escapeHtml(t.videoId)}</span>
+                      </div>
                     </div>
                   </div>
-                  <div class="flex items-center gap-1.5 shrink-0">
+                  <div class="flex items-center justify-end gap-1.5">
                     ${isAdminLv5 ? `
-                      <select aria-label="우선순위 선택" onchange="updateBgmTrackOrder('${escapeHtml(t.id)}', this.value)"
-                        class="px-2 py-1 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-bold">
-                        ${renderPriorityOptions(t.order, tracks.length)}
-                      </select>
+                      <label class="inline-flex items-center gap-1 text-[11px] text-gray-500 dark:text-slate-400 mr-auto">
+                        <span>순서</span>
+                        <select aria-label="우선순위 숫자 선택" onchange="updateBgmTrackOrder('${escapeHtml(t.id)}', this.value)"
+                          class="px-2 py-1 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold text-navy dark:text-white">
+                          ${renderPriorityNumberOptions(t.order, tracks.length)}
+                        </select>
+                      </label>
                     ` : ''}
                     <button type="button" onclick="selectAndPlayBgmTrack('${escapeHtml(t.id)}')"
-                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-navy dark:bg-gold text-white dark:text-navyDark">
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-navy dark:bg-gold text-white dark:text-navyDark shrink-0">
                       선택 재생
                     </button>
                     ${isAdminLv5 ? `
                       <button type="button" onclick="deleteBgmTrack('${escapeHtml(t.id)}')"
-                        class="px-2 py-1 rounded-lg text-[11px] font-bold bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/50">
+                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800/50 shrink-0">
                         삭제
                       </button>
                     ` : ''}
