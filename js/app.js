@@ -681,14 +681,9 @@ function renderMyTab() {
 
   el.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
-      <div class="flex items-center justify-between">
-        <div>
-          <h2 class="font-bold text-sm text-navy dark:text-white">⭐ 즐겨찾기메뉴</h2>
-          <p class="text-[11px] text-gray-500 dark:text-slate-400">자주 쓰는 메뉴를 빠르게 실행하세요 · 한 번 더 누르면 공지/담당표/일정 전환</p>
-        </div>
-        <button type="button" onclick="handleAuthClick()" class="bg-navy dark:bg-gold text-white dark:text-navyDark text-xs font-bold px-3 py-1.5 rounded-xl">
-          ${userLv >= 2 ? '로그아웃' : '로그인'}
-        </button>
+      <div>
+        <h2 class="font-bold text-sm text-navy dark:text-white">⭐ 즐겨찾기메뉴</h2>
+        <p class="text-[11px] text-gray-500 dark:text-slate-400">자주 쓰는 메뉴를 빠르게 실행하세요 · 한 번 더 누르면 공지/담당표/일정 전환</p>
       </div>
 
       ${favServices.length ? `
