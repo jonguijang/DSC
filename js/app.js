@@ -49,7 +49,7 @@ let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
 let mainChromeCollapsed = false;
 
-// BGM 재생 기본 ON
+// BGM 재생 기본 ON (단일 iframe으로 유지해 숨기기/보이기 전환 시에도 이어짐)
 let bgmEnabled = true;
 // 유튜브 영상 화면 '숨기기(사진보임)' 기본 ON (true일 때 유튜브 영상 보임)
 let videoStageVisible = false;
@@ -66,107 +66,126 @@ function showToast(msg) {
   window.__dscToast = setTimeout(() => el.classList.add('hidden'), 2500);
 }
 
-function clearBgmIframe() {
-  const wrap = document.getElementById('bgm-iframe-wrap');
-  if (wrap) wrap.innerHTML = '';
+// iframe을 한 번만 생성해 DOM에서 제거하지 않고 유지 -> 숨기기/보이기 전환 시 재생 위치가 이어짐
+function ensureMediaIframeMounted(shouldAutoplay = true) {
+  const wrap = document.getElementById('bgm-video-frame-wrap');
+  if (!wrap) return null;
+  let iframe = document.getElementById('dsc-continuous-media-iframe');
+  if (!iframe) {
+    iframe = document.createElement('iframe');
+    iframe.id = 'dsc-continuous-media-iframe';
+    iframe.title = '다산교회 음악 및 영상';
+    iframe.className = 'w-full h-full border-0';
+    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+    iframe.allowFullscreen = true;
+    const ap = shouldAutoplay ? 1 : 0;
+    iframe.src = `https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=${ap}&loop=1&playlist=${ALBUM_BGM_VIDEO_ID}&playsinline=1&rel=0`;
+    wrap.appendChild(iframe);
+  }
+  return iframe;
 }
 
-function mountBgmIframe() {
-  const wrap = document.getElementById('bgm-iframe-wrap');
-  if (!wrap) return;
-  wrap.innerHTML = `<iframe
-    src="https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=1&loop=1&playlist=${ALBUM_BGM_VIDEO_ID}&playsinline=1&rel=0"
-    title="다산교회 BGM"
-    class="w-1 h-1 border-0"
-    allow="autoplay; encrypted-media"></iframe>`;
+function sendYouTubeCommand(func) {
+  const iframe = document.getElementById('dsc-continuous-media-iframe');
+  if (!iframe || !iframe.contentWindow) return;
+  try {
+    iframe.contentWindow.postMessage(JSON.stringify({
+      event: 'command',
+      func,
+      args: []
+    }), '*');
+  } catch (e) {}
 }
 
-// 유튜브 영상 화면이 보일 때는 BGM을 반드시 꺼서 음악 중복을 막음
-function syncBgmAndVideoPlayback() {
-  const icon = document.getElementById('bgm-icon');
-  const label = document.getElementById('bgm-label');
-  const btn = document.getElementById('bgm-toggle-btn');
-  const videoStage = document.getElementById('bgm-video-stage');
-  const videoWrap = document.getElementById('bgm-video-frame-wrap');
+function syncMediaStageAndButtonUI() {
+  const container = document.getElementById('bgm-media-container');
+  const videoHeader = document.getElementById('bgm-video-header');
   const videoLabel = document.getElementById('video-stage-toggle-label');
   const videoBtn = document.getElementById('video-stage-toggle-btn');
+  const bgmIcon = document.getElementById('bgm-icon');
+  const bgmLabel = document.getElementById('bgm-label');
+  const bgmBtn = document.getElementById('bgm-toggle-btn');
 
-  if (videoStageVisible) {
-    // 1) 유튜브 영상 표시: BGM 정지 & 비움
-    clearBgmIframe();
-    if (videoStage) videoStage.classList.remove('hidden');
-    if (videoWrap && !videoWrap.querySelector('iframe')) {
-      videoWrap.innerHTML = `<iframe
-        src="https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=1&playsinline=1&rel=0"
-        title="다산교회 유튜브 영상"
-        class="w-full h-full border-0"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-        allowfullscreen></iframe>`;
+  // BGM이 켜져 있거나 영상 화면이 보이는 상태면 iframe을 유지(새로고침/재시작 안 함)
+  if (bgmEnabled || videoStageVisible) {
+    ensureMediaIframeMounted(true);
+  }
+
+  if (container) {
+    if (videoStageVisible) {
+      // 보이기: 사진 슬라이더를 덮는 전면 영상 화면으로 표시
+      container.className = 'absolute inset-0 z-30 bg-black flex flex-col';
+    } else {
+      // 숨기기: 사진 화면이 보이고, 플레이어 컨테이너는 작게 숨겨 재생을 계속 이어감
+      container.className = 'w-1 h-1 opacity-0 pointer-events-none overflow-hidden bg-black z-30';
     }
-    if (videoLabel) videoLabel.textContent = '보이기';
-    if (videoBtn) {
+  }
+
+  if (videoHeader) {
+    videoHeader.classList.toggle('hidden', !videoStageVisible);
+    videoHeader.classList.toggle('flex', videoStageVisible);
+  }
+
+  if (videoLabel) {
+    videoLabel.textContent = videoStageVisible ? '보이기' : '숨기기';
+  }
+  if (videoBtn) {
+    if (videoStageVisible) {
       videoBtn.classList.add('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
       videoBtn.classList.remove('bg-white', 'dark:bg-slate-800', 'text-navy', 'dark:text-slate-200');
-    }
-    if (icon) icon.textContent = '♪';
-    if (label) label.textContent = 'BGM 정지됨';
-    if (btn) {
-      btn.classList.remove('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
-      btn.classList.add('opacity-70');
-    }
-  } else {
-    // 2) 유튜브 영상 숨김(사진 화면 표시): BGM 설정(bgmEnabled)에 따라 재생/정지
-    if (videoWrap) videoWrap.innerHTML = '';
-    if (videoStage) videoStage.classList.add('hidden');
-    if (videoLabel) videoLabel.textContent = '숨기기';
-    if (videoBtn) {
+    } else {
       videoBtn.classList.remove('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
       videoBtn.classList.add('bg-white', 'dark:bg-slate-800', 'text-navy', 'dark:text-slate-200');
     }
+  }
 
-    if (bgmEnabled) {
-      mountBgmIframe();
-      if (icon) icon.textContent = '♪';
-      if (label) label.textContent = 'BGM 재생중';
-      if (btn) {
-        btn.classList.add('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
-        btn.classList.remove('opacity-70');
-      }
-    } else {
-      clearBgmIframe();
-      if (icon) icon.textContent = '♪';
-      if (label) label.textContent = 'BGM 재생';
-      if (btn) {
-        btn.classList.remove('bg-navy', 'text-white', 'dark:bg-gold', 'dark:text-navyDark');
-        btn.classList.remove('opacity-70');
-      }
-    }
+  const isPlaying = bgmEnabled || videoStageVisible;
+  if (bgmIcon) bgmIcon.textContent = '♪';
+  if (bgmLabel) bgmLabel.textContent = isPlaying ? 'BGM 재생중' : 'BGM 재생';
+  if (bgmBtn) {
+    bgmBtn.classList.toggle('bg-navy', isPlaying);
+    bgmBtn.classList.toggle('text-white', isPlaying);
+    bgmBtn.classList.toggle('dark:bg-gold', isPlaying);
+    bgmBtn.classList.toggle('dark:text-navyDark', isPlaying);
   }
 }
 
 function toggleBgmPlayback() {
   if (videoStageVisible) {
-    // 유튜브 영상 화면 중에는 영상 자체 오디오만 나오도록 BGM 중복 재생 차단
-    showToast('유튜브 영상 화면 재생 중에는 BGM이 중복으로 나오지 않습니다.');
+    // 영상 화면이 보이는 중에는 영상이 계속 이어지도록 유지
+    showToast('유튜브 영상 화면이 재생 중입니다.');
     return;
   }
+
   bgmEnabled = !bgmEnabled;
-  syncBgmAndVideoPlayback();
-  showToast(bgmEnabled ? '♪ BGM을 재생합니다.' : 'BGM을 일시정지했습니다.');
+  if (bgmEnabled) {
+    ensureMediaIframeMounted(true);
+    sendYouTubeCommand('playVideo');
+    showToast('♪ BGM을 이어서 재생합니다.');
+  } else {
+    sendYouTubeCommand('pauseVideo');
+    showToast('BGM을 일시정지했습니다.');
+  }
+  syncMediaStageAndButtonUI();
 }
 
 function setVideoStageVisible(visible) {
   videoStageVisible = Boolean(visible);
-  syncBgmAndVideoPlayback();
+  if (videoStageVisible) {
+    bgmEnabled = true;
+    ensureMediaIframeMounted(true);
+    sendYouTubeCommand('playVideo');
+  }
+  syncMediaStageAndButtonUI();
 }
 
 function toggleVideoStageVisibility() {
   setVideoStageVisible(!videoStageVisible);
-  if (videoStageVisible) {
-    showToast('보이기: 유튜브 영상을 표시합니다 (BGM 자동 정지).');
-  } else {
-    showToast(bgmEnabled ? '숨기기: 사진 화면을 표시하고 BGM을 재생합니다.' : '숨기기: 사진 화면을 표시합니다.');
-  }
+  showToast(
+    videoStageVisible
+      ? '보이기: 유튜브 영상 화면으로 전환합니다 (재생 유지).'
+      : '숨기기: 사진 화면으로 전환합니다 (음악 계속 이어짐).'
+  );
 }
 
 function readMainChromeCollapsed() {
@@ -337,7 +356,8 @@ function resetToHomeView() {
 
 function switchBottomTab(tab) {
   if (tab !== 'all' && videoStageVisible) {
-    setVideoStageVisible(false);
+    videoStageVisible = false;
+    syncMediaStageAndButtonUI();
   }
   allMenuExpanded = tab === 'all' ? (state.currentTab === 'all' ? !allMenuExpanded : true) : false;
   if (tab === 'my') {
@@ -549,13 +569,10 @@ window.addEventListener('beforeinstallprompt', e => {
   deferredPrompt = e;
 });
 
-// 브라우저 자동재생 정책으로 최초 진입 시 BGM 음성이 보류된 경우, 첫 클릭/터치 시 BGM 재생 보장
 window.addEventListener('pointerdown', () => {
-  if (bgmEnabled && !videoStageVisible) {
-    const wrap = document.getElementById('bgm-iframe-wrap');
-    if (wrap && !wrap.querySelector('iframe')) {
-      mountBgmIframe();
-    }
+  if (bgmEnabled || videoStageVisible) {
+    ensureMediaIframeMounted(true);
+    sendYouTubeCommand('playVideo');
   }
 }, { once: true });
 
@@ -620,7 +637,7 @@ function init() {
   applyMainChromeCollapse();
   bgmEnabled = true;
   videoStageVisible = false;
-  syncBgmAndVideoPlayback();
+  syncMediaStageAndButtonUI();
   allMenuExpanded = false;
   applyAllTabMode();
   smoothVerticalSlider.renderImmediate();
