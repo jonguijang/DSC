@@ -49,8 +49,8 @@ let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
 let mainChromeCollapsed = false;
 
-// BGM 재생 기본 ON (단일 iframe으로 유지해 숨기기/보이기 전환 시에도 이어짐)
-let bgmEnabled = true;
+// 사용자 조작 전까지는 자동재생 차단 가능성을 고려해 재생 여부를 실제 트리거 기준으로 관리
+let bgmPlaying = false;
 // 유튜브 영상 화면 '숨기기(사진보임)' 기본 ON (true일 때 유튜브 영상 보임)
 let videoStageVisible = false;
 
@@ -66,7 +66,7 @@ function showToast(msg) {
   window.__dscToast = setTimeout(() => el.classList.add('hidden'), 2500);
 }
 
-// iframe을 한 번만 생성해 DOM에서 제거하지 않고 유지 -> 숨기기/보이기 전환 시 재생 위치가 이어짐
+// iframe을 한 번만 생성해 유지 -> 숨기기/보이기 전환 시 재생 위치가 끊기지 않고 이어짐
 function ensureMediaIframeMounted(shouldAutoplay = true) {
   const wrap = document.getElementById('bgm-video-frame-wrap');
   if (!wrap) return null;
@@ -79,7 +79,7 @@ function ensureMediaIframeMounted(shouldAutoplay = true) {
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
     iframe.allowFullscreen = true;
     const ap = shouldAutoplay ? 1 : 0;
-    iframe.src = `https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=${ap}&loop=1&playlist=${ALBUM_BGM_VIDEO_ID}&playsinline=1&rel=0`;
+    iframe.src = `https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=${ap}&loop=1&playlist=${ALBUM_BGM_VIDEO_ID}&playsinline=1&rel=0&enablejsapi=1`;
     wrap.appendChild(iframe);
   }
   return iframe;
@@ -106,18 +106,13 @@ function syncMediaStageAndButtonUI() {
   const bgmLabel = document.getElementById('bgm-label');
   const bgmBtn = document.getElementById('bgm-toggle-btn');
 
-  // BGM이 켜져 있거나 영상 화면이 보이는 상태면 iframe을 유지(새로고침/재시작 안 함)
-  if (bgmEnabled || videoStageVisible) {
-    ensureMediaIframeMounted(true);
-  }
-
   if (container) {
     if (videoStageVisible) {
-      // 보이기: 사진 슬라이더를 덮는 전면 영상 화면으로 표시
+      // 보이기: 사진 슬라이더 영역에 유튜브 영상 화면 표시
       container.className = 'absolute inset-0 z-30 bg-black flex flex-col';
     } else {
-      // 숨기기: 사진 화면이 보이고, 플레이어 컨테이너는 작게 숨겨 재생을 계속 이어감
-      container.className = 'w-1 h-1 opacity-0 pointer-events-none overflow-hidden bg-black z-30';
+      // 숨기기: 사진 화면이 보이고, 플레이어 컨테이너는 화면 밖으로 빼두어 재생 상태 유지
+      container.className = 'fixed -left-[9999px] top-0 w-64 h-36 bg-black z-30';
     }
   }
 
@@ -139,41 +134,37 @@ function syncMediaStageAndButtonUI() {
     }
   }
 
-  const isPlaying = bgmEnabled || videoStageVisible;
   if (bgmIcon) bgmIcon.textContent = '♪';
-  if (bgmLabel) bgmLabel.textContent = isPlaying ? 'BGM 재생중' : 'BGM 재생';
+  if (bgmLabel) bgmLabel.textContent = bgmPlaying ? 'BGM 재생중' : 'BGM 재생';
   if (bgmBtn) {
-    bgmBtn.classList.toggle('bg-navy', isPlaying);
-    bgmBtn.classList.toggle('text-white', isPlaying);
-    bgmBtn.classList.toggle('dark:bg-gold', isPlaying);
-    bgmBtn.classList.toggle('dark:text-navyDark', isPlaying);
+    bgmBtn.classList.toggle('bg-navy', bgmPlaying);
+    bgmBtn.classList.toggle('text-white', bgmPlaying);
+    bgmBtn.classList.toggle('dark:bg-gold', bgmPlaying);
+    bgmBtn.classList.toggle('dark:text-navyDark', bgmPlaying);
   }
 }
 
 function toggleBgmPlayback() {
-  if (videoStageVisible) {
-    // 영상 화면이 보이는 중에는 영상이 계속 이어지도록 유지
-    showToast('유튜브 영상 화면이 재생 중입니다.');
-    return;
-  }
+  ensureMediaIframeMounted(true);
 
-  bgmEnabled = !bgmEnabled;
-  if (bgmEnabled) {
-    ensureMediaIframeMounted(true);
+  if (!bgmPlaying) {
+    bgmPlaying = true;
     sendYouTubeCommand('playVideo');
-    showToast('♪ BGM을 이어서 재생합니다.');
+    syncMediaStageAndButtonUI();
+    showToast('♪ BGM 재생을 시작합니다 (안 들리면 영상 ▶ 버튼을 눌러주세요).');
   } else {
+    bgmPlaying = false;
     sendYouTubeCommand('pauseVideo');
+    syncMediaStageAndButtonUI();
     showToast('BGM을 일시정지했습니다.');
   }
-  syncMediaStageAndButtonUI();
 }
 
 function setVideoStageVisible(visible) {
   videoStageVisible = Boolean(visible);
+  ensureMediaIframeMounted(true);
   if (videoStageVisible) {
-    bgmEnabled = true;
-    ensureMediaIframeMounted(true);
+    bgmPlaying = true;
     sendYouTubeCommand('playVideo');
   }
   syncMediaStageAndButtonUI();
@@ -183,8 +174,8 @@ function toggleVideoStageVisibility() {
   setVideoStageVisible(!videoStageVisible);
   showToast(
     videoStageVisible
-      ? '보이기: 유튜브 영상 화면으로 전환합니다 (재생 유지).'
-      : '숨기기: 사진 화면으로 전환합니다 (음악 계속 이어짐).'
+      ? '보이기: 유튜브 영상 화면이 표시됩니다.'
+      : '숨기기: 사진 화면으로 전환합니다 (재생 위치 유지).'
   );
 }
 
@@ -569,13 +560,6 @@ window.addEventListener('beforeinstallprompt', e => {
   deferredPrompt = e;
 });
 
-window.addEventListener('pointerdown', () => {
-  if (bgmEnabled || videoStageVisible) {
-    ensureMediaIframeMounted(true);
-    sendYouTubeCommand('playVideo');
-  }
-}, { once: true });
-
 Object.assign(window, {
   toggleTheme,
   toggleMainChromeCollapse,
@@ -635,7 +619,8 @@ function init() {
   bindHeaderCollapseButton();
   mainChromeCollapsed = readMainChromeCollapsed();
   applyMainChromeCollapse();
-  bgmEnabled = true;
+  ensureMediaIframeMounted(false);
+  bgmPlaying = false;
   videoStageVisible = false;
   syncMediaStageAndButtonUI();
   allMenuExpanded = false;
