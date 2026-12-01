@@ -1,4 +1,4 @@
-import { ROLE_DEFS, ROLE_LEVEL, SERVICES, getRoleNameByLevel } from '../core/config.js';
+import { ROLE_DEFS, ROLE_LEVEL, getRoleNameByLevel } from '../core/config.js';
 import { state, getViewMode, getDefaultWorshipByDate } from '../core/state.js';
 import { callApi, resolveGroupByMemberName } from '../core/api.js';
 import { validateAttendanceDateAndService } from './AttendanceModule.js';
@@ -10,6 +10,18 @@ import { AttendanceModule } from './AttendanceModule.js';
 import { TalentModule } from './TalentModule.js';
 import { BgmAdminModule } from './BgmAdminModule.js';
 import { getUpcomingWorshipSlots } from './HomeHubModule.js';
+
+export const PORTAL_SERVICES = [
+  { id: 'PGM_WOR_RES', icon: '🎟️', title: '예배참석예약', desc: '예배 24h~3h 전 예약 · 1.5배 적립', minRole: 2, active: true },
+  { id: 'PGM_WOR_ATT', icon: '✅', title: '출석현황 (화/금/안)', desc: '모바일 출석체크 및 현황 조회', minRole: 2, active: true, moduleKey: 'attendance' },
+  { id: 'PGM_SVC_DUTY', icon: '📋', title: '이번 주 담당표', desc: '예배·식사·설거지·주차 담당', minRole: 1, active: true, moduleKey: 'weeklyDuty' },
+  { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, sheet: 'Talent_Ledger' },
+  { id: 'PGM_OFFERINGS', icon: '🔒', title: '헌금내역 조회', desc: '본인 전용 헌금내역 격리 조회', minRole: 2, active: true, moduleKey: 'offerings' },
+  { id: 'PGM_BOOK_REQ', icon: '📚', title: '서적·교과책 신청조회', desc: '교과책 및 신앙서적 신청/배부', minRole: 2, active: true, moduleKey: 'bookRequest' },
+  { id: 'PGM_PRAYER', icon: '🙏', title: '중보기도신청', desc: '전체/교역자 비공개 기도제목 등록', minRole: 2, active: true, sheet: 'Prayer_Requests' },
+  { id: 'PGM_DARAKBANG', icon: '🔑', title: '다락방 ID·매뉴얼', desc: '신규발급·비번초기화 및 매뉴얼', minRole: 2, active: true, moduleKey: 'darakbang' },
+  { id: 'PGM_BGM_ADMIN', icon: '🎵', title: 'BGM 관리 (Lv.5)', desc: '통합DB BGM 곡 추가·삭제·선택', minRole: 5, active: true, moduleKey: 'bgmAdmin' }
+];
 
 export function closeServiceModal() {
   document.getElementById('service-modal')?.classList.add('hidden');
@@ -187,7 +199,7 @@ export async function openServiceById(id) {
     return;
   }
 
-  const srv = SERVICES.find(s => s.id === id);
+  const srv = PORTAL_SERVICES.find(s => s.id === id);
   if (!srv) return;
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
   if (userLv < srv.minRole) {

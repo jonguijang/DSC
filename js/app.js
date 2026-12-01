@@ -1,4 +1,4 @@
-import { ROLE_DEFS, ROLE_LEVEL, SERVICES } from './core/config.js';
+import { ROLE_DEFS, ROLE_LEVEL } from './core/config.js';
 import { state, initTheme, toggleTheme, renderWorshipOptionsHtml } from './core/state.js';
 import { callApi, fetchPublicHubData } from './core/api.js';
 import {
@@ -27,6 +27,7 @@ import {
   renderHubThreeItemsView
 } from './modules/HomeHubModule.js';
 import {
+  PORTAL_SERVICES,
   closeServiceModal,
   openBgmManagerPage,
   openWorshipReserveForm,
@@ -422,7 +423,7 @@ function getQuickFavorites() {
     const saved = JSON.parse(localStorage.getItem(QUICK_FAV_KEY) || 'null');
     if (Array.isArray(saved) && saved.length) return saved;
   } catch (e) {}
-  return SERVICES.filter(s => s.active).slice(0, 6).map(s => s.id);
+  return PORTAL_SERVICES.filter(s => s.active).slice(0, 6).map(s => s.id);
 }
 
 function toggleQuickFavorite(serviceId) {
@@ -447,7 +448,7 @@ function renderAllBusinessMenu() {
   if (badge) badge.textContent = `Lv.${userLv} ${state.currentRole}`;
   if (!grid) return;
 
-  const list = SERVICES.filter(s => s.active || userLv >= 5);
+  const list = PORTAL_SERVICES.filter(s => s.active || userLv >= 5);
   grid.innerHTML = list.map(s => {
     const ok = userLv >= s.minRole && s.active;
     return `
@@ -574,7 +575,7 @@ function renderMyTab() {
   }
 
   const favIds = getQuickFavorites();
-  const favServices = SERVICES.filter(s => favIds.includes(s.id) && (s.active || userLv >= 5));
+  const favServices = PORTAL_SERVICES.filter(s => favIds.includes(s.id) && (s.active || userLv >= 5));
 
   el.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
@@ -611,7 +612,7 @@ function renderMyTab() {
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2">
       <div class="font-bold text-xs text-navy dark:text-white">➕ 즐겨찾기 편집</div>
       <div class="flex flex-wrap gap-1.5">
-        ${SERVICES.filter(s => s.active || userLv >= 5).map(s => {
+        ${PORTAL_SERVICES.filter(s => s.active || userLv >= 5).map(s => {
           const isFav = favIds.includes(s.id);
           return `<button type="button" onclick="toggleQuickFavorite('${s.id}')"
             class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${isFav ? 'bg-gold/20 border-gold text-navy dark:text-gold' : 'bg-skyBg/60 dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300'}">
