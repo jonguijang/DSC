@@ -13,6 +13,7 @@ import {
   openDscAccountGuideModal,
   closeDscAccountGuideModal
 } from './core/sessionAuth.js';
+import { TalentModule } from './modules/TalentModule.js';
 import {
   filterAttendanceRecords,
   resetAttendanceSearch
@@ -48,6 +49,8 @@ import {
   saveLocalBgmState,
   fetchBgmTracksUnified
 } from './modules/BgmAdminModule.js';
+
+
 
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
