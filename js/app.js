@@ -43,9 +43,11 @@ import {
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
 const HUB_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAIN_CHROME_COLLAPSED_KEY = 'dsc_main_chrome_collapsed_v1';
 
 let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
+let mainChromeCollapsed = false;
 let deferredPrompt = null;
 
 function showToast(msg) {
@@ -55,6 +57,51 @@ function showToast(msg) {
   el.classList.remove('hidden');
   clearTimeout(window.__dscToast);
   window.__dscToast = setTimeout(() => el.classList.add('hidden'), 2500);
+}
+
+function readMainChromeCollapsed() {
+  try {
+    return localStorage.getItem(MAIN_CHROME_COLLAPSED_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+function writeMainChromeCollapsed(collapsed) {
+  try {
+    localStorage.setItem(MAIN_CHROME_COLLAPSED_KEY, collapsed ? '1' : '0');
+  } catch (e) {}
+}
+
+function applyMainChromeCollapse() {
+  const topUtilityBar = document.getElementById('top-utility-bar');
+  const nextWorshipBar = document.getElementById('next-worship-bar');
+  const dashboardCard = document.getElementById('personalized-card');
+  const btn = document.getElementById('header-collapse-btn');
+  const icon = document.getElementById('header-collapse-icon');
+
+  // 위로(숨기기): '연동됨' 상단 유틸 라인, '온라인예배' 라인, '나의 대시보드' 라인 숨김
+  // 아래로(보이기): 숨겼던 라인들이 다시 보임
+  [topUtilityBar, nextWorshipBar, dashboardCard].forEach(el => {
+    if (el) el.classList.toggle('hidden', mainChromeCollapsed);
+  });
+
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(!mainChromeCollapsed));
+    btn.title = mainChromeCollapsed
+      ? '아래로 보이기 (연동됨·온라인예배·나의대시보드 표시)'
+      : '위로 숨기기 (연동됨·온라인예배·나의대시보드 숨김)';
+  }
+  if (icon) {
+    icon.textContent = mainChromeCollapsed ? '▼' : '▲';
+  }
+}
+
+function toggleMainChromeCollapse(forceState = null) {
+  mainChromeCollapsed = typeof forceState === 'boolean' ? forceState : !mainChromeCollapsed;
+  writeMainChromeCollapsed(mainChromeCollapsed);
+  applyMainChromeCollapse();
+  showToast(mainChromeCollapsed ? '▲ 상단·온라인예배·나의대시보드 라인을 숨겼습니다.' : '▼ 숨긴 라인을 다시 표시했습니다.');
 }
 
 function readCachedHub() {
@@ -96,6 +143,7 @@ function toggleQuickFavorite(serviceId) {
 function renderPersonalizedCard() {
   const card = document.getElementById('personalized-card');
   if (card) card.innerHTML = renderPersonalizedCardHtml();
+  applyMainChromeCollapse();
 }
 
 function renderAllBusinessMenu() {
@@ -366,6 +414,7 @@ window.addEventListener('beforeinstallprompt', e => {
 
 Object.assign(window, {
   toggleTheme,
+  toggleMainChromeCollapse,
   switchBottomTab,
   toggleAllMenuExpanded,
   resetToHomeView,
@@ -411,6 +460,8 @@ Object.assign(window, {
 
 function init() {
   initTheme();
+  mainChromeCollapsed = readMainChromeCollapsed();
+  applyMainChromeCollapse();
   allMenuExpanded = false;
   applyAllTabMode();
   smoothVerticalSlider.renderImmediate();

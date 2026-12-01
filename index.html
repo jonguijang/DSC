@@ -49,7 +49,7 @@
 <body class="min-h-dvh flex flex-col bg-skyBg text-slate-800 dark:bg-slate-950 dark:text-slate-100">
 
 <!-- 1. 상단 유틸 바 -->
-<div class="bg-navyDark dark:bg-black text-white text-[10px] sm:text-[11px] py-1.5 px-2 sm:px-3 border-b border-white/10 shrink-0">
+<div id="top-utility-bar" class="bg-navyDark dark:bg-black text-white text-[10px] sm:text-[11px] py-1.5 px-2 sm:px-3 border-b border-white/10 shrink-0">
   <div class="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-1">
     <div class="flex items-center gap-1 min-w-0">
       <span id="api-status-dot" class="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 whitespace-nowrap">
@@ -73,12 +73,19 @@
   </div>
 </div>
 
-  <!-- 2. 메인 헤더 (황금색 '다산교회' 단일 표기) -->
+  <!-- 2. 메인 헤더 (황금색 '다산교회' + 바로 옆 상/하 접기·펼치기 화살표) -->
   <header class="bg-white/95 dark:bg-slate-900/95 backdrop-blur sticky top-0 z-40 border-b border-gray-200 dark:border-slate-800 shrink-0">
     <div class="max-w-3xl mx-auto px-3.5 py-2 flex items-center justify-between gap-2">
-      <a href="#" onclick="resetToHomeView(); return false;" class="flex items-center shrink-0">
-        <span class="text-lg font-extrabold text-gold tracking-tight drop-shadow-sm">다산교회</span>
-      </a>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <a href="#" onclick="resetToHomeView(); return false;" class="flex items-center shrink-0">
+          <span class="text-lg font-extrabold text-gold tracking-tight drop-shadow-sm">다산교회</span>
+        </a>
+        <button type="button" id="header-collapse-btn" onclick="toggleMainChromeCollapse()"
+          title="위로 숨기기 (연동됨·온라인예배·나의대시보드 숨김)" aria-label="연동됨·온라인예배·나의대시보드 숨기기/보이기" aria-expanded="true"
+          class="w-7 h-7 rounded-lg border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center justify-center text-xs font-bold text-navy dark:text-gold transition">
+          <span id="header-collapse-icon">▲</span>
+        </button>
+      </div>
 
       <div class="flex items-center gap-1.5">
         <div id="session-timer-box" class="hidden items-center gap-1 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700/50 rounded-lg px-2 py-1 text-[11px]">
@@ -114,7 +121,7 @@
     <section id="tab-view-all" class="flex-1 flex flex-col gap-2.5">
 
       <!-- 다음 예배 한 줄 알림 -->
-      <div class="flex items-center justify-between bg-white dark:bg-slate-900 rounded-xl px-3 py-1.5 shadow-sm border border-gray-200/80 dark:border-slate-800 text-xs shrink-0">
+      <div id="next-worship-bar" class="flex items-center justify-between bg-white dark:bg-slate-900 rounded-xl px-3 py-1.5 shadow-sm border border-gray-200/80 dark:border-slate-800 text-xs shrink-0">
         <div class="flex items-center gap-1.5 min-w-0">
           <span class="text-gold">🔔</span>
           <span id="next-worship-label" class="font-semibold text-gray-700 dark:text-slate-200 truncate">다음 예배까지</span>
