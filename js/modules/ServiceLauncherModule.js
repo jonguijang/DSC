@@ -15,7 +15,7 @@ export const PORTAL_SERVICES = [
   { id: 'PGM_WOR_RES', icon: '🎟️', title: '예배참석예약', desc: '예배 24h~3h 전 예약 · 1.5배 적립', minRole: 2, active: true },
   { id: 'PGM_WOR_ATT', icon: '✅', title: '출석현황 (화/금/안)', desc: '모바일 출석체크 및 현황 조회', minRole: 2, active: true, moduleKey: 'attendance' },
   { id: 'PGM_SVC_DUTY', icon: '📋', title: '이번 주 담당표', desc: '예배·식사·설거지·주차 담당', minRole: 1, active: true, moduleKey: 'weeklyDuty' },
-  { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, sheet: 'Talent_Ledger' },
+  { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, moduleKey: 'talent', sheet: 'Talent_Ledger' },
   { id: 'PGM_OFFERINGS', icon: '🔒', title: '헌금내역 조회', desc: '본인 전용 헌금내역 격리 조회', minRole: 2, active: true, moduleKey: 'offerings' },
   { id: 'PGM_BOOK_REQ', icon: '📚', title: '서적·교과책 신청조회', desc: '교과책 및 신앙서적 신청/배부', minRole: 2, active: true, moduleKey: 'bookRequest' },
   { id: 'PGM_PRAYER', icon: '🙏', title: '중보기도신청', desc: '전체/교역자 비공개 기도제목 등록', minRole: 2, active: true, sheet: 'Prayer_Requests' },
@@ -400,3 +400,6 @@ export async function handleAttendanceSubmit(e) {
     alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
   }
 }
+```[cite: 32]
+
+교체 후 달란트 관리를 열었을 때도 `Talent_Master` 시트에서 활동구분이 안 가져와진다면, `Talent_Master` 시트 탭 이름과 1행 헤더명·`사용여부` 값이나 `Code.gs`의 `querySheet` 허용 목록을 함께 확인해 주세요.
