@@ -271,39 +271,30 @@ export function parseNoticeDateRange(rawRange) {
   const txt = String(rawRange || '').trim();
   if (!txt) return null;
 
-  // 지원 형식 예: "2026-12-10 ~ 2026-12-15", "12월10일~12월15일", "12.10 ~ 12.15", "2026/12/10-12/15"
   const parts = txt.split(/~|–|—|−/).map(s => s.trim()).filter(Boolean);
   if (!parts.length) return null;
 
   const parseOne = (token, fallbackYear = 2026) => {
     const clean = token.replace(/\([^)]*\)/g, '').trim();
 
-    // YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD
     let m = clean.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
     if (m) {
-      const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
-      return new Date(y, mo, d);
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     }
 
-    // YYYY년 M월 D일
     m = clean.match(/^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/);
     if (m) {
-      const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
-      return new Date(y, mo, d);
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     }
 
-    // M월 D일
     m = clean.match(/^(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/);
     if (m) {
-      const mo = Number(m[1]) - 1, d = Number(m[2]);
-      return new Date(fallbackYear, mo, d);
+      return new Date(fallbackYear, Number(m[1]) - 1, Number(m[2]));
     }
 
-    // MM.DD / MM-DD / MM/DD
     m = clean.match(/^(\d{1,2})[./-](\d{1,2})$/);
     if (m) {
-      const mo = Number(m[1]) - 1, d = Number(m[2]);
-      return new Date(fallbackYear, mo, d);
+      return new Date(fallbackYear, Number(m[1]) - 1, Number(m[2]));
     }
 
     return null;
@@ -317,7 +308,6 @@ export function parseNoticeDateRange(rawRange) {
   let endDt = parts[1] ? parseOne(parts[1], startDt.getFullYear()) : new Date(startDt.getTime());
   if (!endDt || isNaN(endDt.getTime())) endDt = new Date(startDt.getTime());
 
-  // 연말~연초 걸침 보정 (예: 12월 28일 ~ 1월 5일)
   if (endDt < startDt && !/^\d{4}/.test(parts[1] || '')) {
     endDt.setFullYear(startDt.getFullYear() + 1);
   }
@@ -329,7 +319,6 @@ export function parseNoticeDateRange(rawRange) {
 
 export function isNoticeActiveToday(rawRange, refDate = new Date()) {
   const range = parseNoticeDateRange(rawRange);
-  // 노출기간이 비어 있으면 상시 노출로 처리
   if (!range) return true;
   const t = refDate.getTime();
   return t >= range.startDay.getTime() && t <= range.endDay.getTime();
@@ -505,9 +494,8 @@ export async function openNoticesModal(state, initialNoticeId = '') {
 }
 
 export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
-  // 매주 안식일(토요일) 주차 기준 금주봉사담당자 목록
   const d = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
-  const day = d.getDay(); // 0:일 ~ 6:토
+  const day = d.getDay();
   const diffToSat = 6 - day;
   const thisSat = new Date(d);
   thisSat.setDate(d.getDate() + diffToSat);
@@ -528,26 +516,11 @@ export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
   return {
     sabbathLabel: sabbathShort,
     items: [
-      {
-        roleTitle: '안교',
-        assignee: '인도:정미순  / 기도 : 서현미'
-      },
-      {
-        roleTitle: '설교',
-        assignee: '특창:서한민  / 눈높이 :윤선근'
-      },
-      {
-        roleTitle: '시무',
-        assignee: '시무봉사 : 유상필  / 시무집사 : 이양순,황명순'
-      },
-      {
-        roleTitle: '식사당번',
-        assignee: '구은정,정미순'
-      },
-      {
-        roleTitle: '설거지당번',
-        assignee: '강희철.윤선근'
-      }
+      { roleTitle: '안교', assignee: '인도:정미순  / 기도 : 서현미' },
+      { roleTitle: '설교', assignee: '특창:서한민  / 눈높이 :윤선근' },
+      { roleTitle: '시무', assignee: '시무봉사 : 유상필  / 시무집사 : 이양순,황명순' },
+      { roleTitle: '식사당번', assignee: '구은정,정미순' },
+      { roleTitle: '설거지당번', assignee: '강희철.윤선근' }
     ]
   };
 }
@@ -594,7 +567,6 @@ export function renderHubThreeItemsView(el, state) {
     </div>
 
     <div class="space-y-3">
-      <!-- 1. 공지사항 -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('notice')" class="flex items-center gap-2 text-left min-w-0">
@@ -653,7 +625,6 @@ export function renderHubThreeItemsView(el, state) {
         </div>
       </div>
 
-      <!-- 2. 다산교회일정(스케줄) -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('schedule')" class="flex items-center gap-2 text-left min-w-0">
@@ -686,7 +657,6 @@ export function renderHubThreeItemsView(el, state) {
         </div>
       </div>
 
-      <!-- 3. 금주봉사담당자 -->
       <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" onclick="focusHub3Section('duty')" class="flex items-center gap-2 text-left min-w-0">
@@ -707,4 +677,3 @@ export function renderHubThreeItemsView(el, state) {
       </div>
     </div>`;
 }
-```[cite: 17]
