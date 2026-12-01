@@ -49,6 +49,7 @@ let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
 let mainChromeCollapsed = false;
 let deferredPrompt = null;
+let lastCollapseTouchAt = 0;
 
 function showToast(msg) {
   const el = document.getElementById('portal-toast');
@@ -73,6 +74,13 @@ function writeMainChromeCollapsed(collapsed) {
   } catch (e) {}
 }
 
+function setElementCollapsed(el, collapsed) {
+  if (!el) return;
+  el.classList.toggle('hidden', collapsed);
+  el.classList.toggle('chrome-collapsed-hidden', collapsed);
+  el.style.display = collapsed ? 'none' : '';
+}
+
 function applyMainChromeCollapse() {
   const topUtilityBar = document.getElementById('top-utility-bar');
   const nextWorshipBar = document.getElementById('next-worship-bar');
@@ -80,10 +88,10 @@ function applyMainChromeCollapse() {
   const btn = document.getElementById('header-collapse-btn');
   const icon = document.getElementById('header-collapse-icon');
 
-  // 위로(숨기기): '연동됨' 상단 유틸 라인, '온라인예배' 라인, '나의 대시보드' 라인 숨김
-  // 아래로(보이기): 숨겼던 라인들이 다시 보임
+  // '연동됨' 상단 유틸 라인, '온라인예배' 라인, '나의 대시보드' 라인만 접고/펼침
+  // (#session-timer-box 세션 타이머/연장은 그대로 유지)
   [topUtilityBar, nextWorshipBar, dashboardCard].forEach(el => {
-    if (el) el.classList.toggle('hidden', mainChromeCollapsed);
+    setElementCollapsed(el, mainChromeCollapsed);
   });
 
   if (btn) {
@@ -102,6 +110,23 @@ function toggleMainChromeCollapse(forceState = null) {
   writeMainChromeCollapsed(mainChromeCollapsed);
   applyMainChromeCollapse();
   showToast(mainChromeCollapsed ? '▲ 상단·온라인예배·나의대시보드 라인을 숨겼습니다.' : '▼ 숨긴 라인을 다시 표시했습니다.');
+}
+
+function bindHeaderCollapseButton() {
+  const btn = document.getElementById('header-collapse-btn');
+  if (!btn || btn.dataset.collapseBound === '1') return;
+  btn.dataset.collapseBound = '1';
+
+  btn.addEventListener('touchend', e => {
+    e.preventDefault();
+    lastCollapseTouchAt = Date.now();
+    toggleMainChromeCollapse();
+  }, { passive: false });
+
+  btn.addEventListener('click', () => {
+    if (Date.now() - lastCollapseTouchAt < 400) return;
+    toggleMainChromeCollapse();
+  });
 }
 
 function readCachedHub() {
@@ -460,6 +485,7 @@ Object.assign(window, {
 
 function init() {
   initTheme();
+  bindHeaderCollapseButton();
   mainChromeCollapsed = readMainChromeCollapsed();
   applyMainChromeCollapse();
   allMenuExpanded = false;
