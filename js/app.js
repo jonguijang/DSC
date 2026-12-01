@@ -19,7 +19,6 @@ import {
 } from './modules/AttendanceModule.js';
 import {
   smoothVerticalSlider,
-  toggleAlbumBgm,
   getUpcomingWorshipSlots,
   updateCountdown,
   bindVerticalSwipe,
@@ -44,10 +43,12 @@ const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
 const HUB_CACHE_TTL_MS = 10 * 60 * 1000;
 const MAIN_CHROME_COLLAPSED_KEY = 'dsc_main_chrome_collapsed_v1';
+const ALBUM_BGM_VIDEO_ID = 'aWzWjHUfpvU';
 
 let allMenuExpanded = false;
 let myTabSubMode = 'favorites';
 let mainChromeCollapsed = false;
+let bgmVideoActive = false;
 let deferredPrompt = null;
 let lastCollapseTouchAt = 0;
 
@@ -58,6 +59,52 @@ function showToast(msg) {
   el.classList.remove('hidden');
   clearTimeout(window.__dscToast);
   window.__dscToast = setTimeout(() => el.classList.add('hidden'), 2500);
+}
+
+function syncBgmButtonUI() {
+  const icon = document.getElementById('bgm-icon');
+  const label = document.getElementById('bgm-label');
+  const btn = document.getElementById('bgm-toggle-btn');
+  if (icon) icon.textContent = bgmVideoActive ? '■' : '♪';
+  if (label) label.textContent = bgmVideoActive ? 'BGM 끄기' : 'BGM 재생';
+  if (btn) {
+    btn.classList.toggle('bg-navy', bgmVideoActive);
+    btn.classList.toggle('text-white', bgmVideoActive);
+    btn.classList.toggle('dark:bg-gold', bgmVideoActive);
+    btn.classList.toggle('dark:text-navyDark', bgmVideoActive);
+  }
+}
+
+function stopAlbumBgmToPhoto() {
+  bgmVideoActive = false;
+  const stage = document.getElementById('bgm-video-stage');
+  const wrap = document.getElementById('bgm-video-frame-wrap');
+  if (wrap) wrap.innerHTML = '';
+  if (stage) stage.classList.add('hidden');
+  syncBgmButtonUI();
+}
+
+function toggleBgmVideoInStage() {
+  const stage = document.getElementById('bgm-video-stage');
+  const wrap = document.getElementById('bgm-video-frame-wrap');
+  if (!stage || !wrap) return;
+
+  if (bgmVideoActive) {
+    stopAlbumBgmToPhoto();
+    showToast('사진 화면으로 돌아왔습니다.');
+    return;
+  }
+
+  bgmVideoActive = true;
+  stage.classList.remove('hidden');
+  wrap.innerHTML = `<iframe
+    src="https://www.youtube.com/embed/${ALBUM_BGM_VIDEO_ID}?autoplay=1&playsinline=1&rel=0"
+    title="다산교회 배경음악 영상"
+    class="w-full h-full border-0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+    allowfullscreen></iframe>`;
+  syncBgmButtonUI();
+  showToast('♪ 사진 화면에 유튜브 영상을 표시합니다.');
 }
 
 function readMainChromeCollapsed() {
@@ -227,6 +274,9 @@ function resetToHomeView() {
 }
 
 function switchBottomTab(tab) {
+  if (tab !== 'all' && bgmVideoActive) {
+    stopAlbumBgmToPhoto();
+  }
   allMenuExpanded = tab === 'all' ? (state.currentTab === 'all' ? !allMenuExpanded : true) : false;
   if (tab === 'my') {
     myTabSubMode = state.currentTab === 'my' ? (myTabSubMode === 'favorites' ? 'hub3' : 'favorites') : 'favorites';
@@ -456,7 +506,8 @@ Object.assign(window, {
   },
   openNoticesModal: () => openNoticesModal(state),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
-  toggleAlbumBgm: () => toggleAlbumBgm(showToast),
+  toggleBgmVideoInStage,
+  stopAlbumBgmToPhoto,
   openWorshipReserveForm,
   handleWorshipReserveSubmit: e => handleWorshipReserveSubmit(e, showToast),
   handleTalentSubmit: e => handleTalentSubmit(e, showToast),
@@ -473,8 +524,14 @@ Object.assign(window, {
   handleAttendanceSubmit,
   filterAttendanceRecords,
   resetAttendanceSearch,
-  stepGallerySlide: d => smoothVerticalSlider.step(d),
-  setGalleryDirection: d => smoothVerticalSlider.setDirection(d),
+  stepGallerySlide: d => {
+    if (bgmVideoActive) stopAlbumBgmToPhoto();
+    smoothVerticalSlider.step(d);
+  },
+  setGalleryDirection: d => {
+    if (bgmVideoActive && d !== 0) stopAlbumBgmToPhoto();
+    smoothVerticalSlider.setDirection(d);
+  },
   syncWorshipTypeByDate: dateStr => {
     const sel = document.getElementById('att-service-select');
     if (sel) sel.innerHTML = renderWorshipOptionsHtml(dateStr);

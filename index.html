@@ -120,7 +120,7 @@
   <!-- 3. 메인 뷰포트 -->
   <main class="flex-1 max-w-3xl w-full mx-auto px-3.5 pt-2.5 pb-20 flex flex-col gap-2.5">
 
-    <!-- [전체메뉴] 뷰: 기본 화면(알림 + 나의 대시보드 + 상하 슬라이드 앨범) / 토글 시 업무별 전체 메뉴 -->
+    <!-- [전체메뉴] 뷰: 기본 화면(알림 + 나의 대시보드 + 상하 슬라이드 앨범/영상) / 토글 시 업무별 전체 메뉴 -->
     <section id="tab-view-all" class="flex-1 flex flex-col gap-2.5">
 
       <!-- 다음 예배 및 온라인예배 한 줄 알림 (접기 대상) -->
@@ -139,9 +139,21 @@
       <!-- 1) 나의 대시보드 (접기 대상) -->
       <div id="personalized-card" class="shrink-0"></div>
 
-      <!-- 2) 기본 화면: 활동사진 앨범 + BGM -->
+      <!-- 2) 기본 화면: 활동사진 앨범 / BGM 영상 -->
       <div id="home-gallery-panel" class="flex-1 min-h-[300px] sm:min-h-[360px] bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-sm border border-gray-200/80 dark:border-slate-800 flex flex-col">
         <div id="gallery-slider-stage" class="relative flex-1 min-h-[240px] bg-navyDark overflow-hidden select-none">
+          <!-- BGM 활성화 시 사진 화면 대신 표시되는 유튜브 영상 영역 -->
+          <div id="bgm-video-stage" class="hidden absolute inset-0 z-30 bg-black flex flex-col">
+            <div class="flex items-center justify-between px-3 py-1.5 bg-navyDark/95 text-white text-[11px] border-b border-white/10 shrink-0">
+              <span class="font-bold text-goldLight truncate">♪ 유튜브 영상 재생 중 (aWzWjHUfpvU)</span>
+              <button type="button" onclick="stopAlbumBgmToPhoto()"
+                class="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white font-bold shrink-0">
+                사진 보기
+              </button>
+            </div>
+            <div id="bgm-video-frame-wrap" class="relative flex-1 w-full h-full"></div>
+          </div>
+
           <img id="hero-gallery-img-a" src="" alt="다산교회 활동사진"
             class="gallery-layer w-full h-full object-cover object-center absolute inset-0" />
           <img id="hero-gallery-img-b" src="" alt=""
@@ -168,42 +180,33 @@
           </div>
         </div>
 
-        <!-- 상하 흐름 제어 + 배경음악(BGM) + 전체메뉴 토글 -->
-        <div class="px-3 py-2 flex items-center justify-between gap-2 bg-gray-50/90 dark:bg-slate-900 border-t border-gray-100 dark:border-slate-800 shrink-0 flex-wrap">
-          <div class="inline-flex items-center gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-lg border border-gray-200 dark:border-slate-700">
+        <!-- 상하 흐름 제어 + BGM 재생 (PC·모바일 모두 한 줄 나란히 배치) -->
+        <div class="px-2.5 sm:px-3 py-2 flex items-center justify-between gap-1.5 sm:gap-2 bg-gray-50/90 dark:bg-slate-900 border-t border-gray-100 dark:border-slate-800 shrink-0 flex-nowrap overflow-x-auto no-scrollbar">
+          <div class="inline-flex items-center gap-0.5 sm:gap-1 bg-white dark:bg-slate-800 p-0.5 rounded-lg border border-gray-200 dark:border-slate-700 shrink-0">
             <button type="button" id="btn-dir-rev" onclick="setGalleryDirection(-1)"
-              class="px-2 py-1 rounded-md text-[11px] font-bold bg-navy text-white dark:bg-gold dark:text-navyDark transition">
+              class="px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold bg-navy text-white dark:bg-gold dark:text-navyDark transition whitespace-nowrap">
               ▲ 위로
             </button>
             <button type="button" id="btn-dir-pause" onclick="setGalleryDirection(0)"
-              class="px-2 py-1 rounded-md text-[11px] font-bold text-gray-600 dark:text-slate-300 transition">
+              class="px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold text-gray-600 dark:text-slate-300 transition whitespace-nowrap">
               ⏸ 정지
             </button>
             <button type="button" id="btn-dir-fwd" onclick="setGalleryDirection(1)"
-              class="px-2 py-1 rounded-md text-[11px] font-bold text-gray-600 dark:text-slate-300 transition">
+              class="px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold text-gray-600 dark:text-slate-300 transition whitespace-nowrap">
               ▼ 아래로
             </button>
           </div>
 
-          <div class="flex items-center gap-2.5">
-            <button type="button" id="bgm-toggle-btn" onclick="toggleAlbumBgm()"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100/80 dark:bg-amber-900/30 text-amber-900 dark:text-gold border border-amber-300/60 dark:border-gold/30 transition">
-              <span id="bgm-icon">♪</span>
-              <span id="bgm-label">BGM 재생</span>
-            </button>
-            <button type="button" onclick="toggleAllMenuExpanded()"
-              class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
-              전체메뉴 열기 →
-            </button>
-          </div>
+          <button type="button" id="bgm-toggle-btn" onclick="toggleBgmVideoInStage()"
+            class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-amber-100/80 dark:bg-amber-900/30 text-amber-900 dark:text-gold border border-amber-300/60 dark:border-gold/30 transition shrink-0 whitespace-nowrap touch-manipulation">
+            <span id="bgm-icon">♪</span>
+            <span id="bgm-label">BGM 재생</span>
+          </button>
         </div>
 
-        <!-- 앨범 배경음악 플레이어 슬롯 (https://www.youtube.com/watch?v=aWzWjHUfpvU) -->
-        <div id="album-bgm-player" class="hidden px-3 py-1.5 bg-navyDark text-white text-[11px] flex items-center justify-between gap-2 border-t border-white/10">
-          <span class="truncate text-goldLight">♪ 앨범 배경음악 연결됨 (aWzWjHUfpvU)</span>
-          <div id="bgm-iframe-wrap" class="w-1 h-1 overflow-hidden opacity-0 pointer-events-none"></div>
-          <a href="https://www.youtube.com/watch?v=aWzWjHUfpvU" target="_blank" rel="noopener noreferrer"
-            class="underline text-gold shrink-0">유튜브 열기</a>
+        <!-- 기존 숨김 플레이어 호환 슬롯 -->
+        <div id="album-bgm-player" class="hidden">
+          <div id="bgm-iframe-wrap"></div>
         </div>
       </div>
 
