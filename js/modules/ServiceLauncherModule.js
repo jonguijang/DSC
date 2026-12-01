@@ -400,6 +400,3 @@ export async function handleAttendanceSubmit(e) {
     alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
   }
 }
-```[cite: 32]
-
-교체 후 달란트 관리를 열었을 때도 `Talent_Master` 시트에서 활동구분이 안 가져와진다면, `Talent_Master` 시트 탭 이름과 1행 헤더명·`사용여부` 값이나 `Code.gs`의 `querySheet` 허용 목록을 함께 확인해 주세요.
