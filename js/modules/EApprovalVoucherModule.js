@@ -150,7 +150,6 @@ export class EApprovalVoucherModule {
       );
     }
 
-    // 별도 결재자 컬럼이 없는 시트 구조에서는 STAFF(Lv.4)/ADMIN(Lv.5) 또는 결재대기 상태 건을 미결함으로 분류
     return ['결재대기', '미결', '승인대기'].includes(status) && roleLv >= 3;
   }
 
@@ -219,7 +218,7 @@ export class EApprovalVoucherModule {
   renderDetailHtml(item, isPendingBox) {
     if (!item) {
       return `
-        <div class="p-4 rounded-xl border border-dashed border-gray-300 dark:border-slate-700 text-xs text-gray-500 dark:text-slate-400 text-center">
+        <div class="p-3 rounded-xl border border-dashed border-gray-300 dark:border-slate-700 text-[11px] text-gray-500 dark:text-slate-400 text-center">
           목록에서 지불결의서를 선택하면 상세 내역이 표시됩니다.
         </div>`;
     }
@@ -229,33 +228,33 @@ export class EApprovalVoucherModule {
     const approvalUrl = this.getApprovalPageUrl(item);
 
     return `
-      <div id="ev-detail-panel" class="p-3.5 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/40 dark:bg-slate-800/90 space-y-3 text-xs">
+      <div id="ev-detail-panel" class="p-3 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/40 dark:bg-slate-800/90 space-y-2.5 text-xs">
         <div class="flex items-start justify-between gap-2 border-b border-gray-200 dark:border-slate-700 pb-2">
-          <div>
-            <div class="text-[11px] font-mono text-gray-500 dark:text-slate-400">${escapeHtml(item.Doc_No)}</div>
-            <h4 class="font-bold text-sm text-navy dark:text-white mt-0.5">${escapeHtml(item['지출항목'])}</h4>
+          <div class="min-w-0">
+            <div class="text-[10px] font-mono text-gray-500 dark:text-slate-400 truncate">${escapeHtml(item.Doc_No)}</div>
+            <h4 class="font-bold text-xs sm:text-sm text-navy dark:text-white mt-0.5 break-words">${escapeHtml(item['지출항목'])}</h4>
           </div>
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-gold shrink-0">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-gold shrink-0">
             ${escapeHtml(status)}
           </span>
         </div>
 
-        <dl class="grid grid-cols-2 gap-2">
+        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
           <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
             <dt class="text-[10px] text-gray-400">기안일자</dt>
-            <dd class="font-semibold text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['기안일자'])}</dd>
+            <dd class="font-semibold text-[11px] text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['기안일자'])}</dd>
           </div>
           <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
             <dt class="text-[10px] text-gray-400">청구금액</dt>
-            <dd class="font-bold text-amber-700 dark:text-gold mt-0.5">${escapeHtml(formatKrw(item['청구금액']))}</dd>
+            <dd class="font-bold text-[11px] text-amber-700 dark:text-gold mt-0.5">${escapeHtml(formatKrw(item['청구금액']))}</dd>
           </div>
           <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
             <dt class="text-[10px] text-gray-400">부서명</dt>
-            <dd class="font-semibold text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['부서명'])}</dd>
+            <dd class="font-semibold text-[11px] text-navy dark:text-slate-100 mt-0.5 truncate">${escapeHtml(item['부서명'])}</dd>
           </div>
           <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
             <dt class="text-[10px] text-gray-400">기안자</dt>
-            <dd class="font-semibold text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['기안자'])}</dd>
+            <dd class="font-semibold text-[11px] text-navy dark:text-slate-100 mt-0.5 truncate">${escapeHtml(item['기안자'])}</dd>
           </div>
         </dl>
 
@@ -265,14 +264,14 @@ export class EApprovalVoucherModule {
                  class="text-[11px] font-bold text-blue-600 dark:text-sky-400 underline">
                  📎 영수증 증빙 보기
                </a>`
-            : `<span class="text-[11px] text-gray-400">영수증 링크 없음</span>`}
+            : `<span class="text-[10px] text-gray-400">영수증 링크 없음</span>`}
 
           ${canApproveNow
             ? `<a href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
-                 class="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-xs transition">
+                 class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-[11px] transition shrink-0">
                  ✍️ 결재화면 열기
                </a>`
-            : `<span class="text-[11px] font-semibold text-gray-500 dark:text-slate-400">
+            : `<span class="text-[10px] font-semibold text-gray-500 dark:text-slate-400">
                  ${this.isCompletedStatus(status) ? '처리 완료된 문서입니다.' : '결재 대기 상태가 아닙니다.'}
                </span>`}
         </div>
@@ -283,44 +282,28 @@ export class EApprovalVoucherModule {
     const counts = this.getBoxCounts();
     const currentList = this.getListByBox(this.activeBox);
     const selectedItem = currentList.find(r => r.Doc_No === this.selectedDocNo) || currentList[0] || null;
-
-    const boxes = [
-      {
-        key: 'pending',
-        label: '미결함',
-        sub: '내가 바로 결재할 내역',
-        count: counts.pending
-      },
-      {
-        key: 'progress',
-        label: '진행함',
-        sub: '기안·결재 중 미완료',
-        count: counts.progress
-      },
-      {
-        key: 'completed',
-        label: '완료함',
-        sub: '기안·결재 완료 내역',
-        count: counts.completed
-      }
+    const activeBoxObj = [
+      { key: 'pending', label: '미결함', sub: '바로 결재할 내역', count: counts.pending },
+      { key: 'progress', label: '진행함', sub: '결재 진행 중', count: counts.progress },
+      { key: 'completed', label: '완료함', sub: '결재·처리 완료', count: counts.completed }
     ];
 
     const listHtml = currentList.length === 0
-      ? `<div class="p-6 text-center text-xs text-gray-500 dark:text-slate-400 rounded-xl border border-dashed border-gray-300 dark:border-slate-700">
+      ? `<div class="p-4 text-center text-[11px] text-gray-500 dark:text-slate-400 rounded-xl border border-dashed border-gray-300 dark:border-slate-700 leading-relaxed">
            선택한 함에 표시할 지불결의서 내역이 없습니다.
          </div>`
       : currentList.map(item => {
           const isSelected = selectedItem && item.Doc_No === selectedItem.Doc_No;
           return `
             <button type="button" data-doc-no="${escapeHtml(item.Doc_No)}"
-              class="ev-list-item w-full text-left p-3 rounded-xl border transition ${isSelected
+              class="ev-list-item w-full text-left p-2.5 sm:p-3 rounded-xl border transition ${isSelected
                 ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-500 dark:border-gold'
                 : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-700 hover:bg-gray-50 dark:hover:bg-slate-800/70'}">
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-bold text-xs text-navy dark:text-white truncate">${escapeHtml(item['지출항목'])}</span>
-                <span class="text-xs font-extrabold text-amber-700 dark:text-gold shrink-0">${escapeHtml(formatKrw(item['청구금액']))}</span>
+              <div class="flex items-start justify-between gap-1.5">
+                <span class="font-bold text-[11px] sm:text-xs text-navy dark:text-white line-clamp-2">${escapeHtml(item['지출항목'])}</span>
+                <span class="text-[11px] sm:text-xs font-extrabold text-amber-700 dark:text-gold shrink-0">${escapeHtml(formatKrw(item['청구금액']))}</span>
               </div>
-              <div class="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-slate-400 mt-1">
+              <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-gray-500 dark:text-slate-400 mt-1">
                 <span class="truncate">${escapeHtml(item['부서명'])} · ${escapeHtml(item['기안자'])} · ${escapeHtml(item['기안일자'])}</span>
                 <span class="font-semibold shrink-0">${escapeHtml(item['결재진행상태'])}</span>
               </div>
@@ -328,38 +311,42 @@ export class EApprovalVoucherModule {
         }).join('');
 
     return `
-      <div id="evoucher-module-root" class="space-y-3 text-xs">
-        <div class="flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400 px-1">
+      <div id="evoucher-module-root" class="space-y-2.5 text-xs">
+        <div class="flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400 px-0.5">
           <span>${this.isLive ? '🟢 Payment_Vouchers 실시간 연동' : '🟡 샘플/미로그인 보기 모드'}</span>
           <span>총 ${this.records.length}건</span>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-          <!-- 좌측 함 선택 영역 -->
-          <div class="sm:col-span-4 space-y-2">
-            ${boxes.map(b => {
+        <!-- 모바일·PC 모두 좌측 네비게이션 / 우측 리스트 2단 분리 -->
+        <div class="flex flex-row items-start gap-2.5 sm:gap-3">
+          <!-- 좌측 네비게이션 -->
+          <nav aria-label="결재함 네비게이션" class="w-28 sm:w-44 shrink-0 space-y-2 sticky top-0">
+            ${activeBoxObj.map(b => {
               const active = this.activeBox === b.key;
               return `
                 <button type="button" data-box-key="${b.key}"
-                  class="ev-box-btn w-full p-3 rounded-xl border text-left transition ${active
+                  class="ev-box-btn w-full p-2.5 sm:p-3 rounded-xl border text-left transition ${active
                     ? 'bg-navy text-white border-navy dark:bg-gold dark:text-navyDark dark:border-gold shadow-sm'
                     : 'bg-gray-100/90 dark:bg-slate-800 text-navy dark:text-slate-100 border-gray-200 dark:border-slate-700 hover:bg-gray-200/70 dark:hover:bg-slate-700'}">
-                  <div class="flex items-center justify-between">
+                  <div class="flex items-center justify-between gap-1">
                     <span class="font-bold text-xs">${b.label}</span>
-                    <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold ${active
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${active
                       ? 'bg-white/20 text-white dark:bg-navyDark/20 dark:text-navyDark'
                       : 'bg-white dark:bg-slate-900 text-amber-700 dark:text-gold'}">${b.count}</span>
                   </div>
-                  <div class="text-[10px] mt-1 ${active ? 'opacity-90' : 'text-gray-500 dark:text-slate-400'}">${b.sub}</div>
+                  <div class="text-[10px] mt-1 leading-tight ${active ? 'opacity-90' : 'text-gray-500 dark:text-slate-400'}">${b.sub}</div>
                 </button>`;
             }).join('')}
-          </div>
+          </nav>
 
-          <!-- 우측 리스트 및 상세 영역 -->
-          <div class="sm:col-span-8 space-y-3">
-            <div class="p-3 rounded-xl bg-gray-50/90 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 space-y-2">
-              <div class="font-bold text-xs text-navy dark:text-white">
-                ${boxes.find(b => b.key === this.activeBox)?.label || '리스트'} (${currentList.length}건)
+          <!-- 우측 리스트 및 상세 -->
+          <section class="flex-1 min-w-0 space-y-2.5">
+            <div class="p-2.5 sm:p-3 rounded-xl bg-gray-50/90 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="font-bold text-xs text-navy dark:text-white">
+                  ${activeBoxObj.find(b => b.key === this.activeBox)?.label || '리스트'} (${currentList.length}건)
+                </h3>
+                <span class="text-[10px] text-gray-400 dark:text-slate-500">항목 탭 시 상세</span>
               </div>
               <div class="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
                 ${listHtml}
@@ -367,7 +354,7 @@ export class EApprovalVoucherModule {
             </div>
 
             ${this.renderDetailHtml(selectedItem, this.activeBox === 'pending')}
-          </div>
+          </section>
         </div>
       </div>
     `;
