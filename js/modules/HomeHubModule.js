@@ -408,21 +408,21 @@ export function getDasanCalendarEventsList(hubCache) {
           start: '2026-12-01T19:30:00+09:00',
           end: '2026-12-01T20:30:00+09:00',
           location: '다산교회 본당',
-          description: '매주 화요일 저녁 기도·말씀예배'
+          description: '클릭시 상세내용입니다.'
         },
         {
           title: '금요예배 (신승빈/장재인/새달기도회)',
           start: '2026-12-04T19:30:00+09:00',
           end: '2026-12-04T20:30:00+09:00',
           location: '다산교회 본당',
-          description: '매주 금요일 저녁예배'
+          description: '클릭시 상세내용입니다.'
         },
         {
           title: '안식일예배 (유상필/정기원/담임목사)',
           start: '2026-12-05T11:00:00+09:00',
           end: '2026-12-05T12:00:00+09:00',
           location: '다산교회 본당',
-          description: '매주 토요일 안식일학교 및 대예배'
+          description: '클릭시 상세내용입니다.'
         },
         {
           title: '27년도 예산안 조율',
@@ -434,7 +434,7 @@ export function getDasanCalendarEventsList(hubCache) {
       ];
 
   return rawEvents.map((ev, idx) => {
-    const rawTitle = ev.title || ev.summary || '다산교회 일정';
+    const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
     const parsed = splitEventTitleAndNote(rawTitle);
     const startDt = ev.start ? new Date(ev.start) : null;
     const endDt = ev.end ? new Date(ev.end) : null;
@@ -462,15 +462,18 @@ export function getDasanCalendarEventsList(hubCache) {
       }
     }
 
+    const noteText = String(ev.description || '').trim();
+
     return {
       index: idx,
       rawTitle,
+      displayTitle: rawTitle,
       title: parsed.cleanTitle,
       note: parsed.titleNote,
       dateBadge: dateBadge || '일정',
       timeText,
       location: ev.location || '다산교회',
-      description: ev.description || ''
+      description: noteText
     };
   });
 }
@@ -496,7 +499,7 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
 
   document.getElementById('modal-icon').textContent = '🗓️';
   document.getElementById('modal-title').textContent = '다산교회캘린더';
-  document.getElementById('modal-subtitle').textContent = '다산교회 구글 캘린더 통합 보기 및 일정 안내';
+  document.getElementById('modal-subtitle').textContent = '일정을 클릭하면 비고 내용이 표시됩니다';
 
   const selectedEv = typeof initialEventIndex === 'number' && events[initialEventIndex]
     ? events[initialEventIndex]
@@ -516,14 +519,8 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
       </div>
 
       ${selectedEv ? `
-        <div class="p-3 rounded-xl border border-gold/50 bg-goldLight/30 dark:bg-slate-800/90 space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-bold text-sm text-navy dark:text-gold">${escapeHtmlAttr(selectedEv.title)}</span>
-            <span class="text-[11px] font-mono font-bold text-amber-800 dark:text-gold">${escapeHtmlAttr(selectedEv.dateBadge)} ${escapeHtmlAttr(selectedEv.timeText)}</span>
-          </div>
-          ${selectedEv.note ? `<div class="text-[11px] font-semibold text-gray-700 dark:text-slate-200">담당/구분: ${escapeHtmlAttr(selectedEv.note)}</div>` : ''}
-          <div class="text-[11px] text-gray-600 dark:text-slate-300">장소: ${escapeHtmlAttr(selectedEv.location)}</div>
-          ${selectedEv.description ? `<div class="text-[11px] leading-relaxed text-gray-600 dark:text-slate-300 whitespace-pre-line">${escapeHtmlAttr(selectedEv.description)}</div>` : ''}
+        <div class="p-3.5 rounded-xl border border-gold/60 bg-goldLight/35 dark:bg-slate-800/90">
+          <div class="text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(selectedEv.description)}</div>
         </div>` : ''}
 
       <div class="rounded-xl overflow-hidden border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900">
@@ -532,15 +529,12 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
       </div>
 
       <div class="space-y-1">
-        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">등록된 주요 일정</div>
+        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">등록된 일정 (클릭 시 비고 보기)</div>
         <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-48 overflow-y-auto">
           ${events.map(ev => `
             <button type="button" onclick="openScheduleLeaders(${ev.index})"
               class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-skyBg/70 dark:hover:bg-slate-800 transition">
-              <div class="min-w-0">
-                <div class="font-bold text-navy dark:text-white truncate">${escapeHtmlAttr(ev.title)}</div>
-                <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate">${escapeHtmlAttr(ev.location)}${ev.note ? ` · ${escapeHtmlAttr(ev.note)}` : ''}</div>
-              </div>
+              <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
               <span class="text-[10px] font-mono font-bold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
             </button>`).join('')}
         </div>
@@ -685,59 +679,23 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
 
   if (state.currentIdToken) {
     try {
-      const res = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
-      if (res && res.ok && Array.isArray(res.rows)) {
+      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
+      if (res && res.ok && Array.isArray(res.events)) {
         state.hubCache = state.hubCache || {};
-        state.hubCache.weeklyDutyRows = res.rows;
+        state.hubCache.events = res.events;
       }
     } catch (e) {}
   }
 
   const events = getDasanCalendarEventsList(state.hubCache);
   const ev = events[eventIndex] || events[0] || {};
-  const parsed = splitEventTitleAndNote(ev.rawTitle || ev.title || '');
-  const duty = getWeeklySabbathDutyList(state.hubCache);
-  const row = duty.rawRow || {};
-  const calendarUrl = getDasanCalendarOpenUrl(state.hubCache);
 
-  document.getElementById('modal-icon').textContent = '🗓️';
-  document.getElementById('modal-title').textContent = parsed.cleanTitle;
-  document.getElementById('modal-subtitle').textContent = ev.location || '예배 순서 및 봉사 담당 안내';
-
-  const rowsInfo = [
-    ['일시', `${ev.dateBadge || ''} ${ev.timeText || ''}`.trim() || '-'],
-    ['일정 표기 담당/순서', parsed.titleNote || ev.description || '-'],
-    ['주차 / 안식일날짜', `${row['주차구분'] || '이번주'} (${row['안식일날짜'] || duty.sabbathLabel})`],
-    ['대예배 사회', row['대예배사회'] || '미등록'],
-    ['대표 기도', row['대표기도'] || '미등록'],
-    ['설교자', row['설교자'] || '미등록'],
-    ['시무장로', row['시무장로'] || '미등록'],
-    ['시무집사', row['시무집사'] || '미등록'],
-    ['식사당번', row['식사당번'] || '미등록'],
-    ['설거지당번', row['설거지담당'] || '미등록'],
-    ['주차담당', row['주차담당'] || '미등록']
-  ];
+  document.getElementById('modal-icon').textContent = '📝';
+  document.getElementById('modal-title').textContent = ev.displayTitle || '비고';
+  document.getElementById('modal-subtitle').textContent = `${ev.dateBadge || ''} ${ev.timeText || ''}`.trim();
 
   body.innerHTML = `
-    <div class="space-y-3 text-xs">
-      <div class="p-3 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
-        <div class="min-w-0">
-          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(parsed.cleanTitle)}</div>
-          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">${escapeHtmlAttr(ev.location || '다산교회 본당')}</div>
-        </div>
-        <a href="${escapeHtmlAttr(calendarUrl)}" target="_blank" rel="noopener noreferrer"
-          class="px-2.5 py-1.5 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
-          캘린더 열기 ↗
-        </a>
-      </div>
-      <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-        ${rowsInfo.map(([k, v]) => `
-          <div class="px-3 py-2 flex items-center justify-between gap-2">
-            <span class="font-bold text-gray-500 dark:text-slate-400 shrink-0">${escapeHtmlAttr(k)}</span>
-            <span class="font-semibold text-navy dark:text-white text-right break-words">${escapeHtmlAttr(v)}</span>
-          </div>`).join('')}
-      </div>
-    </div>`;
+    <div class="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(ev.description)}</div>`;
   modal.classList.remove('hidden');
 }
 
@@ -987,7 +945,7 @@ export function renderHubThreeItemsView(el, state) {
           <button type="button" onclick="openDasanCalendarModal()" class="flex items-center gap-1.5 text-left min-w-0">
             <span class="text-sm">🗓️</span>
             <span class="font-bold text-xs sm:text-sm text-navy dark:text-gold truncate">다산교회캘린더</span>
-            <span class="text-[10px] text-gray-500 dark:text-slate-400 truncate">항목 클릭 시 상세·담당자</span>
+            <span class="text-[10px] text-gray-500 dark:text-slate-400 truncate">항목 클릭 시 비고 보기</span>
           </button>
           <div class="flex items-center gap-2 shrink-0">
             <button type="button" onclick="toggleDasanCalendarViewMode()"
@@ -1009,7 +967,7 @@ export function renderHubThreeItemsView(el, state) {
             ${calendarEvents.map(ev => `
               <button type="button" onclick="openScheduleLeaders(${ev.index})"
                 class="w-full px-2.5 py-1.5 rounded-lg bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-left transition">
-                <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.title)}</span>
+                <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
                 <span class="text-[10px] font-mono font-semibold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
               </button>`).join('')}
           </div>`}

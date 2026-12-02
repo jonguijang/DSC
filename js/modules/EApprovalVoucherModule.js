@@ -274,23 +274,16 @@ export class EApprovalVoucherModule {
                 ${item ? escapeHtml(item['지출항목']) : '지불결의서 상세'}
               </h4>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              ${item
-                ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-gold">
-                     ${escapeHtml(status)}
-                   </span>`
-                : ''}
-              <button type="button" id="ev-detail-close-btn" aria-label="상세 팝업 닫기"
-                class="w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-700 transition font-bold text-sm">
-                ✕
-              </button>
-            </div>
+            <button type="button" id="ev-detail-close-btn" aria-label="상세 팝업 닫기"
+              class="w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-700 transition font-bold text-sm shrink-0">
+              ✕
+            </button>
           </div>
 
           <div class="p-4 space-y-3 max-h-[75vh] overflow-y-auto">
             ${item
               ? `
-                <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <dl class="space-y-2">
                   <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
                     <dt class="text-[10px] text-gray-400 dark:text-slate-400">기안일자</dt>
                     <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['기안일자'])}</dd>
@@ -306,6 +299,10 @@ export class EApprovalVoucherModule {
                   <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
                     <dt class="text-[10px] text-gray-400 dark:text-slate-400">청구인</dt>
                     <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5 break-words">${escapeHtml(item['기안자'])}</dd>
+                  </div>
+                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
+                    <dt class="text-[10px] text-gray-400 dark:text-slate-400">결재진행상황</dt>
+                    <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5 break-words leading-relaxed">${escapeHtml(status)}</dd>
                   </div>
                 </dl>
 
