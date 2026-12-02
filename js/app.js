@@ -23,6 +23,8 @@ import {
   updateCountdown,
   bindVerticalSwipe,
   openNoticesModal,
+  openScheduleLeadersModal,
+  openWeeklyDutyAdminModal,
   refreshScheduleInMyTab,
   renderHubThreeItemsView
 } from './modules/HomeHubModule.js';
@@ -70,6 +72,14 @@ let galleryMotionIndex = 0;
 
 let deferredPrompt = null;
 let lastCollapseTouchAt = 0;
+
+function escapeAttr(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 function showToast(msg) {
   const el = document.getElementById('portal-toast');
@@ -587,7 +597,7 @@ async function renderAllBusinessMenu(forceReload = false) {
   grid.innerHTML = list.map(s => {
     const ok = userLv >= (s.minRole || 1) && s.active !== false;
     return `
-      <button type="button" onclick="openServiceById('${s.id}')"
+      <button type="button" onclick="openServiceById('${escapeAttr(s.id)}')"
         class="p-3 rounded-xl border text-left transition ${ok
           ? 'bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700'
           : 'opacity-55 bg-gray-50 dark:bg-slate-800/40 border-gray-200 dark:border-slate-800'}">
@@ -595,8 +605,8 @@ async function renderAllBusinessMenu(forceReload = false) {
           <span class="text-base">${ok ? (s.icon || '📌') : '🔒'}</span>
           <span class="text-[10px] font-semibold text-gray-400">Lv.${s.minRole || 1}+</span>
         </div>
-        <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">${s.title}</div>
-        <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate mt-0.5">${s.desc}</div>
+        <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">${escapeAttr(s.title)}</div>
+        <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate mt-0.5">${escapeAttr(s.desc)}</div>
       </button>`;
   }).join('');
 }
@@ -662,8 +672,26 @@ function renderWorshipTab() {
   const el = document.getElementById('tab-view-worship');
   if (!el) return;
   const slots = getUpcomingWorshipSlots();
+  const bulletins = Array.isArray(state.hubCache?.bulletins) ? state.hubCache.bulletins : [];
+
   el.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
+      <div class="p-3 rounded-xl bg-skyBg/70 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-xs text-navy dark:text-gold">📄 예배주보</span>
+          <span class="text-[10px] text-gray-500 dark:text-slate-400">01_예배주보_PDF</span>
+        </div>
+        ${bulletins.length ? bulletins.map(b => {
+          const safeUrl = b.url && /^https?:\/\//i.test(String(b.url)) ? String(b.url) : '#';
+          return `
+            <a href="${escapeAttr(safeUrl)}" target="_blank" rel="noopener noreferrer"
+              class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-gray-200/80 dark:border-slate-700 text-xs hover:border-gold transition">
+              <span class="font-bold text-navy dark:text-white truncate">${escapeAttr(b.name || '예배주보.pdf')}</span>
+              <span class="text-[10px] text-amber-700 dark:text-gold shrink-0 ml-2">열기 ↗</span>
+            </a>`;
+        }).join('') : `<div class="text-[11px] text-gray-500">주보 목록을 불러오면 여기에 표시됩니다.</div>`}
+      </div>
+
       <div class="flex items-center justify-between">
         <h2 class="font-bold text-sm text-navy dark:text-white">📅 예배참석예약 및 출석</h2>
         <span class="text-[11px] font-bold text-amber-700 dark:text-gold">예약출석 달란트 1.5배</span>
@@ -680,7 +708,7 @@ function renderWorshipTab() {
       </div>
       <div class="space-y-1.5 pt-1">
         ${slots.map(s => `<div class="flex justify-between items-center p-2.5 rounded-xl bg-skyBg/60 dark:bg-slate-800 text-xs">
-          <span class="font-bold">${s.name} (${s.dateStr})</span>
+          <span class="font-bold">${escapeAttr(s.name)} (${escapeAttr(s.dateStr)})</span>
           <span class="text-[11px] font-bold ${s.isOpen ? 'text-blue-600' : 'text-gray-500'}">${s.isOpen ? '예약가능' : s.isClosed ? '마감' : '오픈전'}</span>
         </div>`).join('')}
       </div>
@@ -695,7 +723,7 @@ function setMyTabSubMode(mode) {
 
 function focusHub3Section(sec) {
   if (sec === 'notice') { openNoticesModal(state); return; }
-  if (sec === 'duty') { openServiceById('PGM_SVC_DUTY'); return; }
+  if (sec === 'duty') { openServiceById('PGM_WEEKLY_DUTY'); return; }
   if (sec === 'schedule') { refreshScheduleInMyTab(state, renderMyTab, showToast); }
 }
 
@@ -725,12 +753,12 @@ function renderMyTab() {
             const ok = userLv >= s.minRole && s.active;
             return `
               <div class="relative p-3 rounded-xl border bg-skyBg/70 dark:bg-slate-800 border-gray-200 dark:border-slate-700 flex flex-col justify-between gap-2">
-                <button type="button" onclick="openServiceById('${s.id}')" class="text-left ${ok ? '' : 'opacity-60'}">
+                <button type="button" onclick="openServiceById('${escapeAttr(s.id)}')" class="text-left ${ok ? '' : 'opacity-60'}">
                   <div class="text-base">${ok ? s.icon : '🔒'}</div>
-                  <div class="font-bold text-xs text-navy dark:text-white mt-1">${s.title}</div>
-                  <div class="text-[10px] text-gray-500 truncate">${s.desc}</div>
+                  <div class="font-bold text-xs text-navy dark:text-white mt-1">${escapeAttr(s.title)}</div>
+                  <div class="text-[10px] text-gray-500 truncate">${escapeAttr(s.desc)}</div>
                 </button>
-                <button type="button" onclick="toggleQuickFavorite('${s.id}')"
+                <button type="button" onclick="toggleQuickFavorite('${escapeAttr(s.id)}')"
                   class="self-end text-[10px] font-bold text-amber-600 dark:text-gold hover:underline">
                   ★ 즐겨찾기 해제
                 </button>
@@ -744,20 +772,20 @@ function renderMyTab() {
       <div class="flex flex-wrap gap-1.5">
         ${PORTAL_SERVICES.filter(s => s.active || userLv >= 5).map(s => {
           const isFav = favIds.includes(s.id);
-          return `<button type="button" onclick="toggleQuickFavorite('${s.id}')"
+          return `<button type="button" onclick="toggleQuickFavorite('${escapeAttr(s.id)}')"
             class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition ${isFav ? 'bg-gold/20 border-gold text-navy dark:text-gold' : 'bg-skyBg/60 dark:bg-slate-800 border-gray-200 dark:border-slate-700 text-gray-600 dark:text-slate-300'}">
-            ${isFav ? '★' : '☆'} ${s.title}
+            ${isFav ? '★' : '☆'} ${escapeAttr(s.title)}
           </button>`;
         }).join('')}
       </div>
     </div>
 
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-2">
-      <div class="font-bold text-xs text-navy dark:text-white">🎭 5단계 권한 시연 (현재: Lv.${userLv} ${state.currentRole})</div>
+      <div class="font-bold text-xs text-navy dark:text-white">🎭 5단계 권한 시연 (현재: Lv.${userLv} ${escapeAttr(state.currentRole)})</div>
       <div class="grid grid-cols-1 gap-1.5">
-        ${ROLE_DEFS.map(r => `<button type="button" onclick="changePreviewRole('${r.key}')"
+        ${ROLE_DEFS.map(r => `<button type="button" onclick="changePreviewRole('${escapeAttr(r.key)}')"
           class="flex justify-between px-3 py-2 rounded-xl border text-xs font-bold ${state.currentRole === r.key ? 'bg-navy text-white border-navy dark:bg-gold dark:text-navyDark' : 'bg-skyBg/60 dark:bg-slate-800 border-gray-200 dark:border-slate-700'}">
-          <span>${r.label}</span><span>${state.currentRole === r.key ? '● 현재' : '전환'}</span>
+          <span>${escapeAttr(r.label)}</span><span>${state.currentRole === r.key ? '● 현재' : '전환'}</span>
         </button>`).join('')}
       </div>
     </div>`;
@@ -859,6 +887,10 @@ Object.assign(window, {
     renderMyTab();
   },
   openNoticesModal: () => openNoticesModal(state),
+  openScheduleLeaders: idx => openScheduleLeadersModal(state, idx),
+  openWeeklyDutyAdmin: () => openWeeklyDutyAdminModal(state, () => {
+    if (state.currentTab === 'my') renderMyTab();
+  }, showToast),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
   toggleBgmPlayback,
   playNextBgmTrack,
