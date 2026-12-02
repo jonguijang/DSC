@@ -210,14 +210,23 @@ export class EApprovalVoucherModule {
   }
 
   getApplyPageUrl() {
-    const sep = VOUCHER_APPROVAL_URL.includes('?') ? '&' : '?';
-    return `${VOUCHER_APPROVAL_URL}${sep}mode=apply`;
+    return VOUCHER_APPROVAL_URL;
   }
 
   getApprovalPageUrl(item) {
-    const docParam = encodeURIComponent(item.Doc_No || '');
-    const sep = VOUCHER_APPROVAL_URL.includes('?') ? '&' : '?';
-    return `${VOUCHER_APPROVAL_URL}${sep}mode=approval&docNo=${docParam}`;
+    return VOUCHER_APPROVAL_URL;
+  }
+
+  openExternalUrl(url) {
+    if (!url) return;
+    try {
+      const win = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!win) {
+        window.location.href = url;
+      }
+    } catch (e) {
+      window.location.href = url;
+    }
   }
 
   scrollModalAndPageToTop(containerEl) {
@@ -291,10 +300,10 @@ export class EApprovalVoucherModule {
             : `<span class="text-[10px] text-gray-400">영수증 링크 없음</span>`}
 
           ${canApproveNow
-            ? `<a href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
-                 class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-[11px] transition shrink-0">
+            ? `<button type="button" data-open-url="${escapeHtml(approvalUrl)}"
+                 class="ev-ext-link inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-[11px] transition shrink-0">
                  ✍️ 결재화면 열기
-               </a>`
+               </button>`
             : `<span class="text-[10px] font-semibold text-gray-500 dark:text-slate-400">
                  ${this.isCompletedStatus(status) ? '처리 완료된 문서입니다.' : '결재 대기 상태가 아닙니다.'}
                </span>`}
@@ -345,14 +354,14 @@ export class EApprovalVoucherModule {
         <div class="flex flex-row items-start gap-2.5 sm:gap-3">
           <!-- 좌측 네비게이션: [신청] -> 미결함 -> 진행함 -> 완료함 -->
           <nav aria-label="결재함 네비게이션" class="w-28 sm:w-44 shrink-0 space-y-2 sticky top-0">
-            <a href="${escapeHtml(applyUrl)}" target="_blank" rel="noopener noreferrer"
-              class="block w-full p-2.5 sm:p-3 rounded-xl border border-amber-500/80 dark:border-gold bg-amber-500 hover:bg-amber-600 dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark text-left transition shadow-sm">
+            <button type="button" data-open-url="${escapeHtml(applyUrl)}"
+              class="ev-ext-link block w-full p-2.5 sm:p-3 rounded-xl border border-amber-500/80 dark:border-gold bg-amber-500 hover:bg-amber-600 dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark text-left transition shadow-sm">
               <div class="flex items-center justify-between gap-1">
                 <span class="font-extrabold text-xs">신청</span>
                 <span class="text-[10px] font-bold opacity-90">↗</span>
               </div>
               <div class="text-[10px] mt-1 leading-tight opacity-95">새 지불결의서 작성</div>
-            </a>
+            </button>
 
             ${activeBoxObj.map(b => {
               const active = this.activeBox === b.key;
@@ -401,6 +410,13 @@ export class EApprovalVoucherModule {
     const moduleRoot = root.querySelector('#evoucher-module-root');
     if (!moduleRoot || moduleRoot.dataset.bound === '1') return;
     moduleRoot.dataset.bound = '1';
+
+    moduleRoot.querySelectorAll('.ev-ext-link').forEach(linkBtn => {
+      linkBtn.addEventListener('click', () => {
+        const targetUrl = linkBtn.dataset.openUrl;
+        this.openExternalUrl(targetUrl);
+      });
+    });
 
     moduleRoot.querySelectorAll('.ev-box-btn').forEach(btn => {
       btn.addEventListener('click', () => {
