@@ -97,6 +97,7 @@ export class EApprovalVoucherModule {
     this.activeBox = 'pending'; // 'pending' | 'progress' | 'completed'
     this.records = [];
     this.selectedDocNo = '';
+    this.detailOpen = false; // 리스트 항목 클릭 시에만 상세 내용 표시
     this.isLive = false;
     this.lastError = '';
   }
@@ -138,6 +139,7 @@ export class EApprovalVoucherModule {
 
   async loadRecords() {
     this.lastError = '';
+    this.detailOpen = false;
     try {
       const data = await fetchVoucherStatusApi({ limit: 100 });
       const items = Array.isArray(data?.items) ? data.items : [];
@@ -149,7 +151,7 @@ export class EApprovalVoucherModule {
       this.isLive = false;
       this.lastError = err && err.message ? err.message : '조회 실패';
     }
-    this.ensureDefaultSelection();
+    this.selectedDocNo = '';
   }
 
   isCompletedStatus(item) {
@@ -211,17 +213,6 @@ export class EApprovalVoucherModule {
     return this.records.filter(item => this.isRelatedToMe(item) && !this.isCompletedStatus(item));
   }
 
-  ensureDefaultSelection() {
-    const list = this.getListByBox(this.activeBox);
-    if (!list.length) {
-      this.selectedDocNo = '';
-      return;
-    }
-    if (!list.some(r => r.Doc_No === this.selectedDocNo)) {
-      this.selectedDocNo = list[0].Doc_No;
-    }
-  }
-
   getApplyPageUrl() {
     return VOUCHER_WEBAPP_URL;
   }
@@ -233,13 +224,6 @@ export class EApprovalVoucherModule {
       return `${VOUCHER_WEBAPP_URL}?docId=${encodeURIComponent(item.Doc_No)}&step=${item.currentStep}`;
     }
     return '';
-  }
-
-  openApprovalLink(item) {
-    const url = this.getApprovalPageUrl(item);
-    if (!url) return false;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    return true;
   }
 
   scrollModalAndPageToTop(containerEl) {
@@ -261,20 +245,14 @@ export class EApprovalVoucherModule {
     if (bodyEl) bodyEl.scrollTop = 0;
   }
 
-  renderDetailHtml(item, isPendingBox) {
-    if (!item) {
-      return `
-        <div class="p-3 rounded-xl border border-dashed border-gray-300 dark:border-slate-700 text-[11px] text-gray-500 dark:text-slate-400 text-center">
-          조회된 지불결의서 건수가 있을 때 항목을 누르면 상세 및 결재 링크가 표시됩니다.
-        </div>`;
-    }
+  renderDetailHtml(item) {
+    if (!this.detailOpen || !item) return '';
 
     const status = String(item['결재진행상태'] || '1차결재대기');
-    const canApproveNow = isPendingBox || this.isPendingForMe(item);
     const approvalUrl = this.getApprovalPageUrl(item);
 
     return `
-      <div id="ev-detail-panel" class="p-3 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/40 dark:bg-slate-800/90 space-y-2.5 text-xs">
+      <div id="ev-detail-panel" class="p-3 rounded-xl border border-amber-400/80 dark:border-gold/70 bg-amber-50/50 dark:bg-slate-800/95 space-y-2.5 text-xs">
         <div class="flex items-start justify-between gap-2 border-b border-gray-200 dark:border-slate-700 pb-2">
           <div class="min-w-0">
             <div class="text-[10px] font-mono text-gray-500 dark:text-slate-400 truncate">${escapeHtml(item.Doc_No)}</div>
@@ -310,21 +288,24 @@ export class EApprovalVoucherModule {
              </div>`
           : ''}
 
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-          ${item.pdfUrl
-            ? `<a href="${escapeHtml(item.pdfUrl)}" target="_blank" rel="noopener noreferrer"
+        ${item.pdfUrl
+          ? `<div class="pt-0.5">
+               <a href="${escapeHtml(item.pdfUrl)}" target="_blank" rel="noopener noreferrer"
                  class="text-[11px] font-bold text-blue-600 dark:text-sky-400 underline">
                  📄 최종 결재 PDF 보기
-               </a>`
-            : `<span class="text-[10px] text-gray-400">${item.currentStep ? `${item.currentStep}차 결재 대기 중` : 'PDF 미생성'}</span>`}
+               </a>
+             </div>`
+          : ''}
 
-          ${canApproveNow && approvalUrl
+        <!-- 상세 내용 하단: 결재이동하기 링크 -->
+        <div class="pt-1.5 border-t border-gray-200 dark:border-slate-700 flex items-center justify-end">
+          ${approvalUrl
             ? `<a href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
-                 class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-[11px] transition shrink-0">
-                 ✍️ 결재링크 열기
+                 class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-extrabold text-xs transition shadow-sm">
+                 결재이동하기 ↗
                </a>`
-            : `<span class="text-[10px] font-semibold text-gray-500 dark:text-slate-400">
-                 ${this.isCompletedStatus(item) ? '처리 완료된 문서입니다.' : '열 수 있는 결재 링크가 없습니다.'}
+            : `<span class="text-[11px] font-semibold text-gray-500 dark:text-slate-400">
+                 ${this.isCompletedStatus(item) ? '결재가 종료된 문서입니다.' : '결재 이동 링크가 없습니다.'}
                </span>`}
         </div>
       </div>`;
@@ -333,10 +314,12 @@ export class EApprovalVoucherModule {
   buildMarkup() {
     const counts = this.getBoxCounts();
     const currentList = this.getListByBox(this.activeBox);
-    const selectedItem = currentList.find(r => r.Doc_No === this.selectedDocNo) || currentList[0] || null;
+    const selectedItem = this.detailOpen
+      ? (currentList.find(r => r.Doc_No === this.selectedDocNo) || null)
+      : null;
     const applyUrl = this.getApplyPageUrl();
     const activeBoxObj = [
-      { key: 'pending', label: '미결함', sub: '클릭 시 결재링크 열기', count: counts.pending },
+      { key: 'pending', label: '미결함', sub: '결재 대기 내역', count: counts.pending },
       { key: 'progress', label: '진행함', sub: '결재 진행 중', count: counts.progress },
       { key: 'completed', label: '완료함', sub: '완료·반려 내역', count: counts.completed }
     ];
@@ -346,8 +329,7 @@ export class EApprovalVoucherModule {
            조회된 지불결의서 내역이 없습니다.
          </div>`
       : currentList.map(item => {
-          const isSelected = selectedItem && item.Doc_No === selectedItem.Doc_No;
-          const canOpenApproval = this.isPendingForMe(item) && Boolean(this.getApprovalPageUrl(item));
+          const isSelected = this.detailOpen && selectedItem && item.Doc_No === selectedItem.Doc_No;
           return `
             <button type="button" data-doc-no="${escapeHtml(item.Doc_No)}"
               class="ev-list-item w-full text-left p-2.5 sm:p-3 rounded-xl border transition ${isSelected
@@ -359,9 +341,7 @@ export class EApprovalVoucherModule {
               </div>
               <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-gray-500 dark:text-slate-400 mt-1">
                 <span class="truncate">${escapeHtml(item['부서명'])} · ${escapeHtml(item['기안자'])} · ${escapeHtml(item['기안일자'])}</span>
-                <span class="font-semibold shrink-0">
-                  ${escapeHtml(item['결재진행상태'])}${canOpenApproval ? ' · 클릭 시 결재창 ↗' : ''}
-                </span>
+                <span class="font-semibold shrink-0">${escapeHtml(item['결재진행상태'])}</span>
               </div>
             </button>`;
         }).join('');
@@ -408,14 +388,14 @@ export class EApprovalVoucherModule {
                 <h3 class="font-bold text-xs text-navy dark:text-white">
                   ${activeBoxObj.find(b => b.key === this.activeBox)?.label || '리스트'} (${currentList.length}건)
                 </h3>
-                <span class="text-[10px] text-gray-400 dark:text-slate-500">항목 클릭 시 결재링크 열기</span>
+                <span class="text-[10px] text-gray-400 dark:text-slate-500">항목 클릭 시 상세</span>
               </div>
-              <div class="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+              <div class="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
                 ${listHtml}
               </div>
             </div>
 
-            ${this.renderDetailHtml(selectedItem, this.activeBox === 'pending')}
+            ${this.renderDetailHtml(selectedItem)}
           </section>
         </div>
       </div>
@@ -436,7 +416,8 @@ export class EApprovalVoucherModule {
         const nextBox = btn.dataset.boxKey;
         if (!nextBox) return;
         this.activeBox = nextBox;
-        this.ensureDefaultSelection();
+        this.selectedDocNo = '';
+        this.detailOpen = false;
         this.refreshInModal(root);
       });
     });
@@ -446,10 +427,7 @@ export class EApprovalVoucherModule {
         const docNo = itemBtn.dataset.docNo;
         if (!docNo) return;
         this.selectedDocNo = docNo;
-        const matched = this.records.find(r => r.Doc_No === docNo);
-        if (matched && this.isPendingForMe(matched) && this.getApprovalPageUrl(matched)) {
-          this.openApprovalLink(matched);
-        }
+        this.detailOpen = true;
         this.refreshInModal(root);
       });
     });
