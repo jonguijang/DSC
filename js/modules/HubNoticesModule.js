@@ -22,7 +22,7 @@ export function parseNoticeDateRange(rawRange) {
   if (!txt) return null;
 
   const parts = txt.split(/~|–|—|−/).map(s => s.trim()).filter(Boolean);
-  if (!parts.length) return null;
+  if (parts.length < 2) return null;
 
   const parseOne = (token, fallbackYear = 2026) => {
     const clean = token.replace(/\([^)]*\)/g, '').trim();
@@ -66,11 +66,17 @@ export function isNoticeActiveToday(rawRange, refDate = new Date()) {
   return t >= range.startDay.getTime() && t <= range.endDay.getTime();
 }
 
+function isNoticeVisibleFlag(rawFlag) {
+  const v = String(rawFlag ?? 'Y').trim().toUpperCase();
+  if (!v) return true;
+  return !['N', 'NO', 'FALSE', '0', '숨김', '비노출'].includes(v);
+}
+
 function normalizeSiteNoticeRow(r) {
   const category = String(r['구분'] || r['Category'] || r['Type'] || '').trim();
-  const visibleFlag = String(r['노출여부'] || r['Visible'] || 'Y').trim().toUpperCase();
+  const visibleFlag = r['노출여부'] ?? r['Visible'] ?? 'Y';
   if (category && category !== '공지사항' && category !== '공지') return null;
-  if (visibleFlag === 'N' || visibleFlag === 'NO' || visibleFlag === 'FALSE' || visibleFlag === '0') return null;
+  if (!isNoticeVisibleFlag(visibleFlag)) return null;
 
   const period = String(
     r['노출기간'] || r['노출범위'] || r['기간'] || r['게시기간'] || r['노출일'] || r['성경구절_출처'] || ''
@@ -95,13 +101,16 @@ function normalizeSiteNoticeRow(r) {
 
 export function getNoticesPreviewList(hubCache) {
   const list = [];
-  const siteRows = Array.isArray(hubCache?.siteContents) ? hubCache.siteContents : [];
+  const siteRows = Array.isArray(hubCache?.siteContents)
+    ? hubCache.siteContents
+    : (Array.isArray(hubCache?.Site_Contents) ? hubCache.Site_Contents : []);
+
   siteRows.forEach(r => {
     const item = normalizeSiteNoticeRow(r);
     if (item) list.push(item);
   });
 
-  if (!list.length) {
+  if (!siteRows.length && !list.length) {
     list.push(
       {
         id: 'notice-fallback-1',
