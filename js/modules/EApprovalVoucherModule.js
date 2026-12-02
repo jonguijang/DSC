@@ -219,13 +219,11 @@ export class EApprovalVoucherModule {
 
   openExternalUrl(url) {
     if (!url) return;
-    try {
-      const win = window.open(url, '_blank', 'noopener,noreferrer');
-      if (!win) {
-        window.location.href = url;
-      }
-    } catch (e) {
-      window.location.href = url;
+    const win = window.open(url, 'dsc_voucher_tab', 'noopener');
+    if (win) {
+      try {
+        win.opener = null;
+      } catch (e) {}
     }
   }
 
@@ -412,7 +410,9 @@ export class EApprovalVoucherModule {
     moduleRoot.dataset.bound = '1';
 
     moduleRoot.querySelectorAll('.ev-ext-link').forEach(linkBtn => {
-      linkBtn.addEventListener('click', () => {
+      linkBtn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
         const targetUrl = linkBtn.dataset.openUrl;
         this.openExternalUrl(targetUrl);
       });
