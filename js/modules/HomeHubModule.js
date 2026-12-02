@@ -379,18 +379,31 @@ function escapeHtmlAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-export function getDasanCalendarEmbedUrl(hubCache) {
+export function getDasanCalendarEmbedUrl(hubCache, viewMode = 'MONTH') {
+  const mode = String(viewMode || 'MONTH').toUpperCase();
   const raw = String(hubCache?.churchCalendarEmbedUrl || hubCache?.churchCalendarUrl || '').trim();
+  let baseUrl = DASAN_CALENDAR_EMBED_URL;
+
   if (raw.includes('calendar.google.com/calendar/embed')) {
-    return raw;
-  }
-  if (raw.includes('src=')) {
+    baseUrl = raw;
+  } else if (raw.includes('src=')) {
     const match = raw.match(/src=([^&]+)/);
     if (match && match[1]) {
-      return `https://calendar.google.com/calendar/embed?src=${match[1]}&ctz=Asia%2FSeoul`;
+      baseUrl = `https://calendar.google.com/calendar/embed?src=${match[1]}&ctz=Asia%2FSeoul`;
     }
   }
-  return DASAN_CALENDAR_EMBED_URL;
+
+  try {
+    const u = new URL(baseUrl);
+    u.searchParams.set('mode', mode);
+    if (!u.searchParams.get('ctz')) {
+      u.searchParams.set('ctz', 'Asia/Seoul');
+    }
+    return u.toString();
+  } catch (e) {
+    const sep = baseUrl.includes('?') ? '&' : '?';
+    return `${baseUrl}${sep}mode=${encodeURIComponent(mode)}`;
+  }
 }
 
 export function getDasanCalendarOpenUrl(hubCache) {
@@ -408,21 +421,21 @@ export function getDasanCalendarEventsList(hubCache) {
           start: '2026-12-01T19:30:00+09:00',
           end: '2026-12-01T20:30:00+09:00',
           location: '다산교회 본당',
-          description: '클릭시 상세내용입니다.'
+          description: ''
         },
         {
           title: '금요예배 (신승빈/장재인/새달기도회)',
           start: '2026-12-04T19:30:00+09:00',
           end: '2026-12-04T20:30:00+09:00',
           location: '다산교회 본당',
-          description: '클릭시 상세내용입니다.'
+          description: ''
         },
         {
           title: '안식일예배 (유상필/정기원/담임목사)',
           start: '2026-12-05T11:00:00+09:00',
           end: '2026-12-05T12:00:00+09:00',
           location: '다산교회 본당',
-          description: '클릭시 상세내용입니다.'
+          description: ''
         },
         {
           title: '27년도 예산안 조율',
@@ -493,24 +506,47 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
     } catch (e) {}
   }
 
+  const now = new Date();
+  const curYear = now.getFullYear();
+  const curMonth = now.getMonth(); // 0-based
+  const monthLabel = `${curYear}년 ${curMonth + 1}월`;
+
   const events = getDasanCalendarEventsList(state.hubCache);
-  const embedUrl = getDasanCalendarEmbedUrl(state.hubCache);
+  const currentMonthEvents = events.filter(ev => {
+    const rawEv = Array.isArray(state.hubCache?.events) && state.hubCache.events[ev.index]
+      ? state.hubCache.events[ev.index]
+      : null;
+    if (rawEv && rawEv.start) {
+      const dt = new Date(rawEv.start);
+      if (!isNaN(dt.getTime())) {
+        return dt.getFullYear() === curYear && dt.getMonth() === curMonth;
+      }
+    }
+    const mMatch = String(ev.dateBadge || '').match(/^(\d{1,2})\/(\d{1,2})/);
+    if (mMatch) {
+      return Number(mMatch[1]) === curMonth + 1;
+    }
+    return true;
+  });
+  const displayEvents = currentMonthEvents.length ? currentMonthEvents : events;
+
+  const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
   const openUrl = getDasanCalendarOpenUrl(state.hubCache);
 
   document.getElementById('modal-icon').textContent = '🗓️';
-  document.getElementById('modal-title').textContent = '다산교회캘린더';
-  document.getElementById('modal-subtitle').textContent = '일정을 클릭하면 비고 내용이 표시됩니다';
+  document.getElementById('modal-title').textContent = '다산교회 통합 캘린더';
+  document.getElementById('modal-subtitle').textContent = `${monthLabel} 당월 스케줄 · 일정 클릭 시 비고 보기`;
 
   const selectedEv = typeof initialEventIndex === 'number' && events[initialEventIndex]
     ? events[initialEventIndex]
     : null;
 
   body.innerHTML = `
-    <div class="space-y-3 text-xs">
-      <div class="p-3 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
+    <div class="space-y-2.5 text-xs">
+      <div class="p-2.5 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <div class="font-bold text-sm text-navy dark:text-gold truncate">다산교회캘린더</div>
-          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">실시간 캘린더 일정 (${events.length}건)</div>
+          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(monthLabel)} 당월 스케줄</div>
+          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">당월 등록 일정 ${displayEvents.length}건</div>
         </div>
         <a href="${escapeHtmlAttr(openUrl)}" target="_blank" rel="noopener noreferrer"
           class="px-2.5 py-1.5 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
@@ -519,19 +555,19 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
       </div>
 
       ${selectedEv ? `
-        <div class="p-3.5 rounded-xl border border-gold/60 bg-goldLight/35 dark:bg-slate-800/90">
+        <div class="p-3 rounded-xl border border-gold/60 bg-goldLight/35 dark:bg-slate-800/90">
           <div class="text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(selectedEv.description)}</div>
         </div>` : ''}
 
       <div class="rounded-xl overflow-hidden border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-        <iframe src="${escapeHtmlAttr(embedUrl)}" title="다산교회캘린더"
-          class="w-full h-[260px] sm:h-[300px] border-0 block" loading="lazy"></iframe>
+        <iframe src="${escapeHtmlAttr(embedUrl)}" title="${escapeHtmlAttr(monthLabel)} 당월 캘린더"
+          class="w-full h-[300px] sm:h-[340px] border-0 block" loading="lazy"></iframe>
       </div>
 
       <div class="space-y-1">
-        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">등록된 일정 (클릭 시 비고 보기)</div>
-        <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-48 overflow-y-auto">
-          ${events.map(ev => `
+        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">${escapeHtmlAttr(monthLabel)} 당월 일정 목록 (클릭 시 비고 보기)</div>
+        <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-40 overflow-y-auto">
+          ${displayEvents.map(ev => `
             <button type="button" onclick="openScheduleLeaders(${ev.index})"
               class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-skyBg/70 dark:hover:bg-slate-800 transition">
               <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
@@ -870,7 +906,7 @@ export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
 export function renderHubThreeItemsView(el, state) {
   const notices = getNoticesPreviewList(state.hubCache).slice(0, 3);
   const calendarEvents = getDasanCalendarEventsList(state.hubCache).slice(0, 4);
-  const embedUrl = getDasanCalendarEmbedUrl(state.hubCache);
+  const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
   const dutyData = getWeeklySabbathDutyList(state.hubCache);
   const canManageDuty = (ROLE_LEVEL[state.currentRole] || 1) >= 3;
 
