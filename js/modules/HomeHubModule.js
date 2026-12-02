@@ -25,6 +25,18 @@ function isValidImageSrc(url) {
   return s.startsWith('https://') || s.startsWith('http://') || s.startsWith('data:image/');
 }
 
+function splitEventTitleAndNote(rawTitle = '') {
+  const txt = String(rawTitle || '').trim();
+  const match = txt.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+  if (!match) {
+    return { cleanTitle: txt || '교회 일정', titleNote: '' };
+  }
+  return {
+    cleanTitle: match[1].trim() || txt,
+    titleNote: match[2].trim()
+  };
+}
+
 export const smoothVerticalSlider = {
   items: DEFAULT_SLIDES.slice(),
   index: 0,
@@ -324,7 +336,6 @@ function normalizeSiteNoticeRow(r) {
   };
 }
 
-// 2번 요청: 공지 리스트는 주보 폴더가 아니라 Site_Contents의 공지사항만 사용 (주보는 예배출석및예약 탭 상단으로 이동)
 export function getNoticesPreviewList(hubCache) {
   const list = [];
   const siteRows = Array.isArray(hubCache?.siteContents) ? hubCache.siteContents : [];
@@ -493,11 +504,20 @@ export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
   };
 }
 
-// 3번 요청: 스케줄 항목 클릭 시 예배 담당자 팝업
-export function openScheduleLeadersModal(state, eventIndex = 0) {
+export async function openScheduleLeadersModal(state, eventIndex = 0) {
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
+
+  if (state.currentIdToken) {
+    try {
+      const res = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
+      if (res && res.ok && Array.isArray(res.rows)) {
+        state.hubCache = state.hubCache || {};
+        state.hubCache.weeklyDutyRows = res.rows;
+      }
+    } catch (e) {}
+  }
 
   const events = Array.isArray(state.hubCache?.events) && state.hubCache.events.length
     ? state.hubCache.events
@@ -506,31 +526,43 @@ export function openScheduleLeadersModal(state, eventIndex = 0) {
         { title: '화요기도·말씀예배', location: '다산교회 본당 · 매주 화요일 19:30' },
         { title: '금요저녁예배', location: '다산교회 본당 · 매주 금요일 19:30' }
       ];
-  const ev = events[eventIndex] || events[0];
+  const ev = events[eventIndex] || events[0] || {};
+  const parsed = splitEventTitleAndNote(ev.title || ev.summary || '');
   const duty = getWeeklySabbathDutyList(state.hubCache);
   const row = duty.rawRow || {};
 
+  const calendarUrl = (state.hubCache && state.hubCache.churchCalendarUrl)
+    ? state.hubCache.churchCalendarUrl
+    : 'https://calendar.google.com/calendar/u/0/r';
+
   document.getElementById('modal-icon').textContent = '🗓️';
-  document.getElementById('modal-title').textContent = ev.title || '예배 일정 및 담당자';
+  document.getElementById('modal-title').textContent = parsed.cleanTitle;
   document.getElementById('modal-subtitle').textContent = ev.location || '예배 순서 및 봉사 담당 안내';
 
   const rowsInfo = [
-    ['안식일날짜', row['안식일날짜'] || duty.sabbathLabel],
-    ['대예배 사회', row['대예배사회'] || '안교/대예배 순서자 확인'],
-    ['대표 기도', row['대표기도'] || '당번 기도자 확인'],
-    ['설교 / 말씀', row['설교자'] || '담임목사 / 초빙 강사'],
-    ['시무장로', row['시무장로'] || '당번 시무장로'],
-    ['시무집사', row['시무집사'] || '당번 시무집사'],
-    ['식사당번', row['식사당번'] || '식사 봉사조'],
-    ['설거지당번', row['설거지담당'] || '설거지 봉사조'],
-    ['주차당번', row['주차담당'] || '주차 안내 봉사조']
+    ['일정 표기 담당/순서', parsed.titleNote || ev.description || '-'],
+    ['주차 / 안식일날짜', `${row['주차구분'] || '이번주'} (${row['안식일날짜'] || duty.sabbathLabel})`],
+    ['대예배 사회', row['대예배사회'] || '미등록'],
+    ['대표 기도', row['대표기도'] || '미등록'],
+    ['설교자', row['설교자'] || '미등록'],
+    ['시무장로', row['시무장로'] || '미등록'],
+    ['시무집사', row['시무집사'] || '미등록'],
+    ['식사당번', row['식사당번'] || '미등록'],
+    ['설거지당번', row['설거지담당'] || '미등록'],
+    ['주차담당', row['주차담당'] || '미등록']
   ];
 
   body.innerHTML = `
     <div class="space-y-3 text-xs">
-      <div class="p-3 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700">
-        <div class="font-bold text-sm text-navy dark:text-gold">${escapeHtmlAttr(ev.title || '예배 일정')}</div>
-        <div class="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">${escapeHtmlAttr(ev.location || '다산교회 본당')}</div>
+      <div class="p-3 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(parsed.cleanTitle)}</div>
+          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">${escapeHtmlAttr(ev.location || '다산교회 본당')}</div>
+        </div>
+        <a href="${escapeHtmlAttr(calendarUrl)}" target="_blank" rel="noopener noreferrer"
+          class="px-2.5 py-1.5 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
+          캘린더 열기 ↗
+        </a>
       </div>
       <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900">
         ${rowsInfo.map(([k, v]) => `
@@ -543,7 +575,6 @@ export function openScheduleLeadersModal(state, eventIndex = 0) {
   modal.classList.remove('hidden');
 }
 
-// 4번 요청: 리더(Lv.3) 이상 금주봉사담당자(Weekly_Duties) 등록/수정 팝업
 export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast) {
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
   if (userLv < 3) {
@@ -712,7 +743,6 @@ export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
   if (showToast) showToast('📅 공지, 일정 및 봉사담당표를 갱신했습니다.');
 }
 
-// 1번 요청: 전체 간격을 줄여 식사당번 아래 설거지당번이 잘리지 않도록 구성
 export function renderHubThreeItemsView(el, state) {
   const notices = getNoticesPreviewList(state.hubCache).slice(0, 3);
   const events = Array.isArray(state.hubCache?.events) && state.hubCache.events.length
@@ -809,12 +839,15 @@ export function renderHubThreeItemsView(el, state) {
           </button>
         </div>
         <div class="space-y-1">
-          ${events.map((ev, idx) => `
-            <button type="button" onclick="openScheduleLeaders(${idx})"
-              class="w-full px-2.5 py-1.5 rounded-lg bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-left transition">
-              <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.title || '교회 일정')}</span>
-              <span class="text-[10px] font-semibold text-amber-700 dark:text-gold shrink-0">${formatEvDate(ev)}</span>
-            </button>`).join('')}
+          ${events.map((ev, idx) => {
+            const { cleanTitle } = splitEventTitleAndNote(ev.title || ev.summary || '교회 일정');
+            return `
+              <button type="button" onclick="openScheduleLeaders(${idx})"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-left transition">
+                <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(cleanTitle)}</span>
+                <span class="text-[10px] font-semibold text-amber-700 dark:text-gold shrink-0">${formatEvDate(ev)}</span>
+              </button>`;
+          }).join('')}
         </div>
       </div>
 
