@@ -66,37 +66,34 @@ export function isNoticeActiveToday(rawRange, refDate = new Date()) {
   return t >= range.startDay.getTime() && t <= range.endDay.getTime();
 }
 
-function isNoticeVisibleFlag(rawFlag) {
-  const v = String(rawFlag ?? 'Y').trim().toUpperCase();
-  if (!v) return true;
-  return !['N', 'NO', 'FALSE', '0', '숨김', '비노출'].includes(v);
+function isNoticeVisibleY(rawFlag) {
+  return String(rawFlag ?? '').trim().toUpperCase() === 'Y';
 }
 
 function normalizeSiteNoticeRow(r) {
   if (!r || typeof r !== 'object') return null;
-  const category = String(r['구분'] || r['Category'] || r['Type'] || '').trim();
-  const visibleFlag = r['노출여부'] ?? r['Visible'] ?? 'Y';
-  if (category && category !== '공지사항' && category !== '공지') return null;
-  if (!isNoticeVisibleFlag(visibleFlag)) return null;
 
-  const period = String(
-    r['노출기간'] || r['노출범위'] || r['기간'] || r['게시기간'] || r['노출일'] || r['성경구절_출처'] || ''
-  ).trim();
+  const contentKey = String(r['Content_Key'] ?? r['content_key'] ?? '').trim();
+  const category = String(r['구분'] ?? r['Category'] ?? r['Type'] ?? '').trim();
+  const visibleFlag = r['노출여부'] ?? r['Visible'] ?? '';
 
-  if (!isNoticeActiveToday(period)) return null;
+  if (category !== '공지사항') return null;
+  if (!isNoticeVisibleY(visibleFlag)) return null;
 
-  const title = String(r['제목'] || r['Title'] || r['Content_Key'] || '공지사항').trim();
-  const body = String(r['본문내용'] || r['내용'] || r['Content'] || r['설명'] || '').trim();
-  const linkUrl = String(r['연결URL'] || r['URL'] || r['링크'] || '').trim();
-  const updated = String(r['수정일시'] || r['등록일'] || r['일자'] || '').trim();
+  const title = String(r['제목'] ?? r['Title'] ?? contentKey ?? '공지사항').trim();
+  const body = String(r['본문내용'] ?? r['내용'] ?? r['Content'] ?? r['설명'] ?? '').trim();
+  const linkUrl = String(r['연결URL'] ?? r['URL'] ?? r['링크'] ?? '').trim();
+  const scheduleText = String(r['성경구절_출처'] ?? '').trim();
+  const updated = String(r['수정일시'] ?? r['등록일'] ?? r['일자'] ?? '').trim();
 
   return {
-    id: String(r['Content_Key'] || title).trim(),
+    id: contentKey || title,
+    contentKey,
     title,
     body: body || (linkUrl ? `관련 링크: ${linkUrl}` : '상세 안내가 등록되었습니다.'),
     linkUrl,
-    period,
-    meta: period || (updated ? updated.slice(0, 10) : '공지')
+    period: scheduleText,
+    meta: scheduleText || (updated ? updated.slice(0, 10) : '공지사항')
   };
 }
 
@@ -109,6 +106,14 @@ function extractSiteContentsRows(hubCache) {
   return [];
 }
 
+function compareContentKeyAsc(a, b) {
+  return String(a.contentKey || a.id || '').localeCompare(
+    String(b.contentKey || b.id || ''),
+    undefined,
+    { numeric: true, sensitivity: 'base' }
+  );
+}
+
 export function getNoticesPreviewList(hubCache) {
   const siteRows = extractSiteContentsRows(hubCache);
   const list = [];
@@ -119,12 +124,13 @@ export function getNoticesPreviewList(hubCache) {
   });
 
   if (siteRows.length > 0) {
-    return list;
+    return list.sort(compareContentKeyAsc);
   }
 
   return [
     {
       id: 'notice-fallback-1',
+      contentKey: 'notice-fallback-1',
       title: '[안내] 2026년 공지제목',
       body: '공지사항 내용을 작성해 주시면 됩니다.',
       linkUrl: '',
@@ -133,6 +139,7 @@ export function getNoticesPreviewList(hubCache) {
     },
     {
       id: 'notice-fallback-2',
+      contentKey: 'notice-fallback-2',
       title: '[안내] 2027년 공지제목',
       body: '공지사항 내용을 작성해 주시면 됩니다.',
       linkUrl: '',
