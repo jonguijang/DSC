@@ -97,9 +97,10 @@ export class EApprovalVoucherModule {
     this.activeBox = 'pending'; // 'pending' | 'progress' | 'completed'
     this.records = [];
     this.selectedDocNo = '';
-    this.detailOpen = false; // 리스트 항목 클릭 시에만 상세 내용 표시
+    this.detailOpen = false; // 리스트 항목 클릭 시 팝업 표시
     this.isLive = false;
     this.lastError = '';
+    this._keydownHandler = null;
   }
 
   normalizeStatusItem(item = {}, idx = 0) {
@@ -226,6 +227,11 @@ export class EApprovalVoucherModule {
     return '';
   }
 
+  findItemByDocNo(docNo) {
+    if (!docNo) return null;
+    return this.records.find(r => r.Doc_No === docNo) || null;
+  }
+
   scrollModalAndPageToTop(containerEl) {
     try {
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -237,7 +243,9 @@ export class EApprovalVoucherModule {
       modalEl.classList.remove('items-end');
       modalEl.classList.add('items-start', 'pt-3', 'sm:pt-8');
       modalEl.querySelectorAll('*').forEach(node => {
-        if (node.scrollTop > 0) node.scrollTop = 0;
+        if (node.id !== 'ev-detail-modal' && !node.closest('#ev-detail-modal') && node.scrollTop > 0) {
+          node.scrollTop = 0;
+        }
       });
     }
 
@@ -245,77 +253,104 @@ export class EApprovalVoucherModule {
     if (bodyEl) bodyEl.scrollTop = 0;
   }
 
-  renderDetailHtml(item) {
-    if (!this.detailOpen || !item) return '';
-
-    const status = String(item['결재진행상태'] || '1차결재대기');
-    const approvalUrl = this.getApprovalPageUrl(item);
+  renderDetailPopupHtml(item) {
+    const isVisible = Boolean(this.detailOpen && item);
+    const status = item ? String(item['결재진행상태'] || '1차결재대기') : '';
+    const approvalUrl = item ? this.getApprovalPageUrl(item) : '';
 
     return `
-      <div id="ev-detail-panel" class="p-3 rounded-xl border border-amber-400/80 dark:border-gold/70 bg-amber-50/50 dark:bg-slate-800/95 space-y-2.5 text-xs">
-        <div class="flex items-start justify-between gap-2 border-b border-gray-200 dark:border-slate-700 pb-2">
-          <div class="min-w-0">
-            <div class="text-[10px] font-mono text-gray-500 dark:text-slate-400 truncate">${escapeHtml(item.Doc_No)}</div>
-            <h4 class="font-bold text-xs sm:text-sm text-navy dark:text-white mt-0.5 break-words">${escapeHtml(item['지출항목'])}</h4>
+      <div id="ev-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ev-detail-title"
+        class="${isVisible ? 'flex' : 'hidden'} fixed inset-0 z-50 items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-[1px]">
+        <div class="ev-detail-dialog w-full max-w-md rounded-2xl border border-amber-400/80 dark:border-gold/70 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-xs">
+          <div class="flex items-start justify-between gap-2.5 px-4 py-3 border-b border-gray-200 dark:border-slate-700 bg-amber-50/70 dark:bg-slate-800/90">
+            <div class="min-w-0">
+              <div class="text-[10px] font-mono text-gray-500 dark:text-slate-400 truncate">
+                ${item ? escapeHtml(item.Doc_No) : ''}
+              </div>
+              <h4 id="ev-detail-title" class="font-bold text-sm text-navy dark:text-white mt-0.5 break-words">
+                ${item ? escapeHtml(item['지출항목']) : '지불결의서 상세'}
+              </h4>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${item
+                ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-gold">
+                     ${escapeHtml(status)}
+                   </span>`
+                : ''}
+              <button type="button" id="ev-detail-close-btn" aria-label="상세 팝업 닫기"
+                class="w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-700 transition font-bold text-sm">
+                ✕
+              </button>
+            </div>
           </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-gold shrink-0">
-            ${escapeHtml(status)}
-          </span>
+
+          <div class="p-4 space-y-3 max-h-[75vh] overflow-y-auto">
+            ${item
+              ? `
+                <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
+                    <dt class="text-[10px] text-gray-400 dark:text-slate-400">기안일자</dt>
+                    <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['기안일자'])}</dd>
+                  </div>
+                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
+                    <dt class="text-[10px] text-gray-400 dark:text-slate-400">청구금액</dt>
+                    <dd class="font-extrabold text-xs text-amber-700 dark:text-gold mt-0.5">${escapeHtml(formatKrw(item['청구금액']))}</dd>
+                  </div>
+                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
+                    <dt class="text-[10px] text-gray-400 dark:text-slate-400">계정과목</dt>
+                    <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5 break-words">${escapeHtml(item['부서명'])}</dd>
+                  </div>
+                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
+                    <dt class="text-[10px] text-gray-400 dark:text-slate-400">청구인</dt>
+                    <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5 break-words">${escapeHtml(item['기안자'])}</dd>
+                  </div>
+                </dl>
+
+                ${item.remarks
+                  ? `<div class="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-300 leading-relaxed">
+                       ${escapeHtml(item.remarks)}
+                     </div>`
+                  : ''}
+
+                ${item.pdfUrl
+                  ? `<div class="pt-0.5">
+                       <a href="${escapeHtml(item.pdfUrl)}" target="_blank" rel="noopener noreferrer"
+                         class="text-[11px] font-bold text-blue-600 dark:text-sky-400 underline">
+                         📄 최종 결재 PDF 보기
+                       </a>
+                     </div>`
+                  : ''}
+
+                <div class="pt-2 border-t border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                  <button type="button" id="ev-detail-close-secondary"
+                    class="px-3.5 py-2 rounded-xl border border-gray-300 dark:border-slate-600 text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-800 font-semibold text-xs transition">
+                    닫기
+                  </button>
+                  ${approvalUrl
+                    ? `<a href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
+                         class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-extrabold text-xs transition shadow-sm">
+                         결재이동하기 ↗
+                       </a>`
+                    : `<span class="text-[11px] font-semibold text-gray-500 dark:text-slate-400">
+                         ${this.isCompletedStatus(item) ? '결재가 종료된 문서입니다.' : '결재 이동 링크가 없습니다.'}
+                       </span>`}
+                </div>
+              `
+              : ''}
+          </div>
         </div>
-
-        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
-            <dt class="text-[10px] text-gray-400">기안일자</dt>
-            <dd class="font-semibold text-[11px] text-navy dark:text-slate-100 mt-0.5">${escapeHtml(item['기안일자'])}</dd>
-          </div>
-          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
-            <dt class="text-[10px] text-gray-400">청구금액</dt>
-            <dd class="font-bold text-[11px] text-amber-700 dark:text-gold mt-0.5">${escapeHtml(formatKrw(item['청구금액']))}</dd>
-          </div>
-          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
-            <dt class="text-[10px] text-gray-400">계정과목</dt>
-            <dd class="font-semibold text-[11px] text-navy dark:text-slate-100 mt-0.5 truncate">${escapeHtml(item['부서명'])}</dd>
-          </div>
-          <div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800">
-            <dt class="text-[10px] text-gray-400">청구인</dt>
-            <dd class="font-semibold text-[11px] text-navy dark:text-slate-100 mt-0.5 truncate">${escapeHtml(item['기안자'])}</dd>
-          </div>
-        </dl>
-
-        ${item.remarks
-          ? `<div class="p-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-300">
-               ${escapeHtml(item.remarks)}
-             </div>`
-          : ''}
-
-        ${item.pdfUrl
-          ? `<div class="pt-0.5">
-               <a href="${escapeHtml(item.pdfUrl)}" target="_blank" rel="noopener noreferrer"
-                 class="text-[11px] font-bold text-blue-600 dark:text-sky-400 underline">
-                 📄 최종 결재 PDF 보기
-               </a>
-             </div>`
-          : ''}
-
-        <!-- 상세 내용 하단: 결재이동하기 링크 -->
-        <div class="pt-1.5 border-t border-gray-200 dark:border-slate-700 flex items-center justify-end">
-          ${approvalUrl
-            ? `<a href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
-                 class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-extrabold text-xs transition shadow-sm">
-                 결재이동하기 ↗
-               </a>`
-            : `<span class="text-[11px] font-semibold text-gray-500 dark:text-slate-400">
-                 ${this.isCompletedStatus(item) ? '결재가 종료된 문서입니다.' : '결재 이동 링크가 없습니다.'}
-               </span>`}
-        </div>
-      </div>`;
+      </div>
+    `;
   }
 
   buildMarkup() {
     const counts = this.getBoxCounts();
     const currentList = this.getListByBox(this.activeBox);
     const selectedItem = this.detailOpen
-      ? (currentList.find(r => r.Doc_No === this.selectedDocNo) || null)
+      ? (this.findItemByDocNo(this.selectedDocNo) || currentList.find(r => r.Doc_No === this.selectedDocNo) || null)
       : null;
     const applyUrl = this.getApplyPageUrl();
     const activeBoxObj = [
@@ -382,24 +417,107 @@ export class EApprovalVoucherModule {
             }).join('')}
           </nav>
 
-          <section class="flex-1 min-w-0 space-y-2.5">
+          <!-- 우측에는 리스트만 표시 -->
+          <section class="flex-1 min-w-0">
             <div class="p-2.5 sm:p-3 rounded-xl bg-gray-50/90 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <h3 class="font-bold text-xs text-navy dark:text-white">
                   ${activeBoxObj.find(b => b.key === this.activeBox)?.label || '리스트'} (${currentList.length}건)
                 </h3>
-                <span class="text-[10px] text-gray-400 dark:text-slate-500">항목 클릭 시 상세</span>
+                <span class="text-[10px] text-gray-400 dark:text-slate-500">항목 클릭 시 팝업</span>
               </div>
-              <div class="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
+              <div class="space-y-1.5 max-h-96 overflow-y-auto pr-0.5">
                 ${listHtml}
               </div>
             </div>
-
-            ${this.renderDetailHtml(selectedItem)}
           </section>
         </div>
+
+        ${this.renderDetailPopupHtml(selectedItem)}
       </div>
     `;
+  }
+
+  closeDetailModal(root) {
+    this.detailOpen = false;
+    const container = root || document.getElementById('modal-body');
+    const modalEl = container ? container.querySelector('#ev-detail-modal') : document.getElementById('ev-detail-modal');
+    if (modalEl) {
+      modalEl.classList.remove('flex');
+      modalEl.classList.add('hidden');
+    }
+    if (container) {
+      container.querySelectorAll('.ev-list-item').forEach(btn => {
+        btn.classList.remove('bg-amber-50/90', 'dark:bg-amber-950/30', 'border-amber-500', 'dark:border-gold');
+        btn.classList.add('bg-white', 'dark:bg-slate-900', 'border-gray-200', 'dark:border-slate-700');
+      });
+    }
+  }
+
+  openDetailModal(docNo, root) {
+    const item = this.findItemByDocNo(docNo);
+    if (!item) return;
+    this.selectedDocNo = item.Doc_No;
+    this.detailOpen = true;
+    const container = root || document.getElementById('modal-body');
+    if (!container) return;
+
+    const moduleRoot = container.querySelector('#evoucher-module-root');
+    if (!moduleRoot) return;
+
+    const oldModal = moduleRoot.querySelector('#ev-detail-modal');
+    const temp = document.createElement('div');
+    temp.innerHTML = this.renderDetailPopupHtml(item).trim();
+    const newModal = temp.firstElementChild;
+
+    if (oldModal && newModal) {
+      oldModal.replaceWith(newModal);
+    } else if (newModal) {
+      moduleRoot.appendChild(newModal);
+    }
+
+    moduleRoot.querySelectorAll('.ev-list-item').forEach(btn => {
+      const matched = btn.dataset.docNo === item.Doc_No;
+      btn.classList.toggle('bg-amber-50/90', matched);
+      btn.classList.toggle('dark:bg-amber-950/30', matched);
+      btn.classList.toggle('border-amber-500', matched);
+      btn.classList.toggle('dark:border-gold', matched);
+      btn.classList.toggle('bg-white', !matched);
+      btn.classList.toggle('dark:bg-slate-900', !matched);
+      btn.classList.toggle('border-gray-200', !matched);
+      btn.classList.toggle('dark:border-slate-700', !matched);
+    });
+
+    this.bindPopupEvents(moduleRoot);
+  }
+
+  bindPopupEvents(moduleRoot) {
+    if (!moduleRoot) return;
+    const detailModal = moduleRoot.querySelector('#ev-detail-modal');
+    if (!detailModal) return;
+
+    const closeBtn = detailModal.querySelector('#ev-detail-close-btn');
+    const closeSecondaryBtn = detailModal.querySelector('#ev-detail-close-secondary');
+
+    if (closeBtn) {
+      closeBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        this.closeDetailModal(moduleRoot.parentElement);
+      });
+    }
+
+    if (closeSecondaryBtn) {
+      closeSecondaryBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        this.closeDetailModal(moduleRoot.parentElement);
+      });
+    }
+
+    detailModal.addEventListener('click', e => {
+      if (e.target === detailModal) {
+        this.closeDetailModal(moduleRoot.parentElement);
+      }
+    });
   }
 
   bindEvents(containerEl) {
@@ -426,11 +544,21 @@ export class EApprovalVoucherModule {
       itemBtn.addEventListener('click', () => {
         const docNo = itemBtn.dataset.docNo;
         if (!docNo) return;
-        this.selectedDocNo = docNo;
-        this.detailOpen = true;
-        this.refreshInModal(root);
+        this.openDetailModal(docNo, root);
       });
     });
+
+    this.bindPopupEvents(moduleRoot);
+
+    if (this._keydownHandler) {
+      document.removeEventListener('keydown', this._keydownHandler);
+    }
+    this._keydownHandler = e => {
+      if (e.key === 'Escape' && this.detailOpen) {
+        this.closeDetailModal(root);
+      }
+    };
+    document.addEventListener('keydown', this._keydownHandler);
   }
 
   refreshInModal(root) {
@@ -444,3 +572,4 @@ export class EApprovalVoucherModule {
     return this.buildMarkup();
   }
 }
+```[cite: 2]
