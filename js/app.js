@@ -18,11 +18,14 @@ import {
   resetAttendanceSearch
 } from './modules/AttendanceModule.js';
 import {
+  DASAN_CALENDAR_ID,
+  DASAN_CALENDAR_EMBED_URL,
   smoothVerticalSlider,
   getUpcomingWorshipSlots,
   updateCountdown,
   bindVerticalSwipe,
   openNoticesModal,
+  openDasanCalendarModal,
   openScheduleLeadersModal,
   openWeeklyDutyAdminModal,
   refreshScheduleInMyTab,
@@ -730,7 +733,7 @@ function setMyTabSubMode(mode) {
 function focusHub3Section(sec) {
   if (sec === 'notice') { openNoticesModal(state); return; }
   if (sec === 'duty') { openServiceById('PGM_WEEKLY_DUTY'); return; }
-  if (sec === 'schedule') { refreshScheduleInMyTab(state, renderMyTab, showToast); }
+  if (sec === 'schedule' || sec === 'calendar') { openDasanCalendarModal(state); }
 }
 
 function renderMyTab() {
@@ -750,7 +753,7 @@ function renderMyTab() {
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-3">
       <div>
         <h2 class="font-bold text-sm text-navy dark:text-white">⭐ 즐겨찾기메뉴</h2>
-        <p class="text-[11px] text-gray-500 dark:text-slate-400">자주 쓰는 메뉴를 빠르게 실행하세요 · 한 번 더 누르면 공지/담당표/일정 전환</p>
+        <p class="text-[11px] text-gray-500 dark:text-slate-400">자주 쓰는 메뉴를 빠르게 실행하세요 · 한 번 더 누르면 공지/다산교회캘린더/담당표 전환</p>
       </div>
 
       ${favServices.length ? `
@@ -855,12 +858,20 @@ async function loadHub() {
   const dot = document.getElementById('api-status-dot');
   const cached = readCachedHub();
   if (cached) {
-    state.hubCache = cached;
-    smoothVerticalSlider.setItems(cached.galleries);
+    state.hubCache = {
+      ...cached,
+      churchCalendarId: cached.churchCalendarId || DASAN_CALENDAR_ID,
+      churchCalendarEmbedUrl: cached.churchCalendarEmbedUrl || DASAN_CALENDAR_EMBED_URL
+    };
+    smoothVerticalSlider.setItems(state.hubCache.galleries);
   }
   const r = await fetchPublicHubData();
-  state.hubCache = r.data;
-  if (r.status === 'live') writeCachedHub(r.data);
+  state.hubCache = {
+    ...(r.data || {}),
+    churchCalendarId: r.data?.churchCalendarId || DASAN_CALENDAR_ID,
+    churchCalendarEmbedUrl: r.data?.churchCalendarEmbedUrl || DASAN_CALENDAR_EMBED_URL
+  };
+  if (r.status === 'live') writeCachedHub(state.hubCache);
   if (dot) {
     dot.innerHTML = r.status === 'live' ? '🟢 실시간 연동됨' : '🟡 기본 허브 모드';
     dot.className = r.status === 'live'
@@ -868,6 +879,9 @@ async function loadHub() {
       : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 whitespace-nowrap';
   }
   smoothVerticalSlider.setItems(state.hubCache.galleries);
+  if (state.currentTab === 'my' && myTabSubMode === 'hub3') {
+    renderMyTab();
+  }
 }
 
 window.addEventListener('beforeinstallprompt', e => {
@@ -884,6 +898,11 @@ Object.assign(window, {
   toggleQuickFavorite,
   setMyTabSubMode,
   focusHub3Section,
+  toggleDasanCalendarViewMode: () => {
+    window.__dscHubCalendarViewMode = window.__dscHubCalendarViewMode === 'embed' ? 'list' : 'embed';
+    renderMyTab();
+  },
+  openDasanCalendarModal: idx => openDasanCalendarModal(state, idx),
   toggleHubNoticeDetail: id => {
     window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId === id ? '' : id;
     renderMyTab();
