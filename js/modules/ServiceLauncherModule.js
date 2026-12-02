@@ -10,6 +10,7 @@ import { AttendanceModule } from './AttendanceModule.js';
 import { TalentModule } from './TalentModule.js';
 import { BgmAdminModule } from './BgmAdminModule.js';
 import { getUpcomingWorshipSlots } from './HomeHubModule.js';
+import { EApprovalVoucherModule } from './EApprovalVoucherModule.js';
 
 const PORTAL_PROGRAMS_CACHE_KEY = 'dsc_portal_programs_cache_v1';
 
@@ -50,7 +51,8 @@ const PROGRAM_MODULE_KEY_MAP = {
   PGM_OFFERINGS: 'offerings',
   PGM_BOOK_REQ: 'bookRequest',
   PGM_DARAKBANG: 'darakbang',
-  PGM_BGM_ADMIN: 'bgmAdmin'
+  PGM_BGM_ADMIN: 'bgmAdmin',
+  PGM_E_VOUCHER: 'eVoucher'
 };
 
 export const PORTAL_SERVICES = [
@@ -433,7 +435,8 @@ export async function openServiceById(id) {
     bookRequest: BookRequestModule,
     attendance: AttendanceModule,
     talent: TalentModule,
-    bgmAdmin: BgmAdminModule
+    bgmAdmin: BgmAdminModule,
+    eVoucher: EApprovalVoucherModule
   };
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
