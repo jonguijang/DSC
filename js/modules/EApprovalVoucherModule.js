@@ -209,10 +209,34 @@ export class EApprovalVoucherModule {
     }
   }
 
+  getApplyPageUrl() {
+    const sep = VOUCHER_APPROVAL_URL.includes('?') ? '&' : '?';
+    return `${VOUCHER_APPROVAL_URL}${sep}mode=apply`;
+  }
+
   getApprovalPageUrl(item) {
     const docParam = encodeURIComponent(item.Doc_No || '');
     const sep = VOUCHER_APPROVAL_URL.includes('?') ? '&' : '?';
     return `${VOUCHER_APPROVAL_URL}${sep}mode=approval&docNo=${docParam}`;
+  }
+
+  scrollModalAndPageToTop(containerEl) {
+    try {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } catch (e) {}
+
+    const modalEl = document.getElementById('service-modal');
+    if (modalEl) {
+      modalEl.scrollTop = 0;
+      modalEl.classList.remove('items-end');
+      modalEl.classList.add('items-start', 'pt-3', 'sm:pt-8');
+      modalEl.querySelectorAll('*').forEach(node => {
+        if (node.scrollTop > 0) node.scrollTop = 0;
+      });
+    }
+
+    const bodyEl = containerEl || document.getElementById('modal-body');
+    if (bodyEl) bodyEl.scrollTop = 0;
   }
 
   renderDetailHtml(item, isPendingBox) {
@@ -282,6 +306,7 @@ export class EApprovalVoucherModule {
     const counts = this.getBoxCounts();
     const currentList = this.getListByBox(this.activeBox);
     const selectedItem = currentList.find(r => r.Doc_No === this.selectedDocNo) || currentList[0] || null;
+    const applyUrl = this.getApplyPageUrl();
     const activeBoxObj = [
       { key: 'pending', label: '미결함', sub: '바로 결재할 내역', count: counts.pending },
       { key: 'progress', label: '진행함', sub: '결재 진행 중', count: counts.progress },
@@ -317,10 +342,18 @@ export class EApprovalVoucherModule {
           <span>총 ${this.records.length}건</span>
         </div>
 
-        <!-- 모바일·PC 모두 좌측 네비게이션 / 우측 리스트 2단 분리 -->
         <div class="flex flex-row items-start gap-2.5 sm:gap-3">
-          <!-- 좌측 네비게이션 -->
+          <!-- 좌측 네비게이션: [신청] -> 미결함 -> 진행함 -> 완료함 -->
           <nav aria-label="결재함 네비게이션" class="w-28 sm:w-44 shrink-0 space-y-2 sticky top-0">
+            <a href="${escapeHtml(applyUrl)}" target="_blank" rel="noopener noreferrer"
+              class="block w-full p-2.5 sm:p-3 rounded-xl border border-amber-500/80 dark:border-gold bg-amber-500 hover:bg-amber-600 dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark text-left transition shadow-sm">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-extrabold text-xs">신청</span>
+                <span class="text-[10px] font-bold opacity-90">↗</span>
+              </div>
+              <div class="text-[10px] mt-1 leading-tight opacity-95">새 지불결의서 작성</div>
+            </a>
+
             ${activeBoxObj.map(b => {
               const active = this.activeBox === b.key;
               return `
@@ -363,6 +396,8 @@ export class EApprovalVoucherModule {
   bindEvents(containerEl) {
     const root = containerEl || document.getElementById('modal-body');
     if (!root) return;
+    this.scrollModalAndPageToTop(root);
+
     const moduleRoot = root.querySelector('#evoucher-module-root');
     if (!moduleRoot || moduleRoot.dataset.bound === '1') return;
     moduleRoot.dataset.bound = '1';
