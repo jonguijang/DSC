@@ -73,6 +73,7 @@ function isNoticeVisibleFlag(rawFlag) {
 }
 
 function normalizeSiteNoticeRow(r) {
+  if (!r || typeof r !== 'object') return null;
   const category = String(r['구분'] || r['Category'] || r['Type'] || '').trim();
   const visibleFlag = r['노출여부'] ?? r['Visible'] ?? 'Y';
   if (category && category !== '공지사항' && category !== '공지') return null;
@@ -99,39 +100,59 @@ function normalizeSiteNoticeRow(r) {
   };
 }
 
+function extractSiteContentsRows(hubCache) {
+  if (!hubCache || typeof hubCache !== 'object') return [];
+  if (Array.isArray(hubCache.siteContents)) return hubCache.siteContents;
+  if (Array.isArray(hubCache.Site_Contents)) return hubCache.Site_Contents;
+  if (Array.isArray(hubCache.notices)) return hubCache.notices;
+  if (Array.isArray(hubCache.announcements)) return hubCache.announcements;
+  return [];
+}
+
 export function getNoticesPreviewList(hubCache) {
+  const siteRows = extractSiteContentsRows(hubCache);
   const list = [];
-  const siteRows = Array.isArray(hubCache?.siteContents)
-    ? hubCache.siteContents
-    : (Array.isArray(hubCache?.Site_Contents) ? hubCache.Site_Contents : []);
 
   siteRows.forEach(r => {
     const item = normalizeSiteNoticeRow(r);
     if (item) list.push(item);
   });
 
-  if (!siteRows.length && !list.length) {
-    list.push(
-      {
-        id: 'notice-fallback-1',
-        title: '[안내] 2026 제직수련회 (12/19~20)',
-        body: '2027년도 부서별 사업계획 공유 및 통합 홈페이지·다락방 실전 교육이 진행됩니다.',
-        linkUrl: '',
-        period: '12월 19일(토) 16:00 입소',
-        meta: '12/19~20'
-      },
-      {
-        id: 'notice-fallback-2',
-        title: '[오픈] 12/25 금요저녁예배 공식 런칭',
-        body: '금요저녁예배 설교 시연과 함께 전 성도 공식 오픈을 진행합니다.',
-        linkUrl: '',
-        period: '12월 25일(금) 19:30 본당',
-        meta: '12/25'
-      }
-    );
+  if (siteRows.length > 0) {
+    return list;
   }
 
-  return list;
+  return [
+    {
+      id: 'notice-fallback-1',
+      title: '[안내] 2026년 공지제목',
+      body: '공지사항 내용을 작성해 주시면 됩니다.',
+      linkUrl: '',
+      period: '12월 05일(안) 10:00 본당',
+      meta: '12/05'
+    },
+    {
+      id: 'notice-fallback-2',
+      title: '[안내] 2027년 공지제목',
+      body: '공지사항 내용을 작성해 주시면 됩니다.',
+      linkUrl: '',
+      period: '12월 06일(일) 14:30 1층',
+      meta: '12/06'
+    }
+  ];
+}
+
+export async function refreshSiteContentsNotices(state) {
+  if (!state || !state.currentIdToken) return false;
+  try {
+    const res = await callApi('querySheet', { sheetName: 'Site_Contents' });
+    if (res && res.ok && Array.isArray(res.rows)) {
+      state.hubCache = state.hubCache || {};
+      state.hubCache.siteContents = res.rows;
+      return true;
+    }
+  } catch (e) {}
+  return false;
 }
 
 export async function openNoticesModal(state, initialNoticeId = '') {
@@ -143,15 +164,7 @@ export async function openNoticesModal(state, initialNoticeId = '') {
   body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ 공지사항을 불러오는 중...</div>`;
   modal.classList.remove('hidden');
 
-  if (state.currentIdToken) {
-    try {
-      const res = await callApi('querySheet', { sheetName: 'Site_Contents' });
-      if (res && res.ok && Array.isArray(res.rows)) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.siteContents = res.rows;
-      }
-    } catch (e) {}
-  }
+  await refreshSiteContentsNotices(state);
 
   const notices = getNoticesPreviewList(state.hubCache);
   window.__dscActiveNotices = notices;
@@ -196,12 +209,13 @@ export async function openNoticesModal(state, initialNoticeId = '') {
 
     body.innerHTML = `
       <div class="space-y-2">
-        ${notices.map(n => `
+        ${notices.length ? notices.map(n => `
           <button type="button" onclick="openNoticeDetailInModal('${escapeHtmlAttr(n.id)}')"
             class="w-full p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800/70 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-left transition">
             <span class="font-bold text-xs text-navy dark:text-white truncate">${escapeHtmlAttr(n.title)}</span>
             <span class="text-[10px] text-gray-400 shrink-0">${escapeHtmlAttr(n.meta)}</span>
-          </button>`).join('')}
+          </button>`).join('')
+          : `<div class="py-6 text-center text-xs text-gray-500 dark:text-slate-400">현재 노출 중인 공지사항이 없습니다.</div>`}
       </div>`;
   };
 
