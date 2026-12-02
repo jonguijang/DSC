@@ -81,6 +81,12 @@ function escapeAttr(val) {
     .replace(/>/g, '&gt;');
 }
 
+function scrollMainToTop() {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const mainEl = document.querySelector('main');
+  if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 function showToast(msg) {
   const el = document.getElementById('portal-toast');
   if (!el) return;
@@ -123,7 +129,7 @@ function mountMediaIframeForTrack(track, shouldAutoplay = true) {
     iframe = document.createElement('iframe');
     iframe.id = 'dsc-continuous-media-iframe';
     iframe.title = track.title || '다산교회 음악 및 영상';
-    iframe.className = 'w-full h-full border-0';
+    iframe.className = 'w-full h-full border-0 block';
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
     iframe.allowFullscreen = true;
     iframe.src = nextSrc;
@@ -165,7 +171,7 @@ function syncMediaStageAndButtonUI() {
 
   if (container) {
     if (videoStageVisible) {
-      container.className = 'absolute inset-0 z-30 bg-black flex flex-col';
+      container.className = 'absolute inset-0 z-30 bg-black flex flex-col overflow-hidden';
     } else {
       container.className = 'fixed -left-[9999px] top-0 w-64 h-36 bg-black z-30';
     }
@@ -633,7 +639,7 @@ function toggleAllMenuExpanded(forceState = null) {
       : 'bottom-nav-btn flex flex-col items-center justify-center gap-0.5 text-gray-500 dark:text-slate-400 font-medium transition';
   });
   applyAllTabMode();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  scrollMainToTop();
 }
 
 function resetToHomeView() {
@@ -665,7 +671,7 @@ function switchBottomTab(tab) {
   if (tab === 'all') applyAllTabMode();
   if (tab === 'worship') renderWorshipTab();
   if (tab === 'my') renderMyTab();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  scrollMainToTop();
 }
 
 function renderWorshipTab() {
