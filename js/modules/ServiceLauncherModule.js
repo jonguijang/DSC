@@ -11,17 +11,226 @@ import { TalentModule } from './TalentModule.js';
 import { BgmAdminModule } from './BgmAdminModule.js';
 import { getUpcomingWorshipSlots } from './HomeHubModule.js';
 
+const PORTAL_PROGRAMS_CACHE_KEY = 'dsc_portal_programs_cache_v1';
+
+const ROLE_CODE_TO_MIN_LEVEL = {
+  GUEST: 1,
+  MEMBER: 2,
+  LEADER: 3,
+  STAFF: 4,
+  ADMIN: 5
+};
+
+const PROGRAM_ICON_MAP = {
+  PGM_PROG_AUTH: '🛡️',
+  PGM_USER_ADMIN: '👥',
+  PGM_SYS_LOGS: '📜',
+  PGM_WORSHIP_RES: '🎟️',
+  PGM_FORECAST: '📊',
+  PGM_ATTENDANCE: '✅',
+  PGM_WEEKLY_DUTY: '📋',
+  PGM_BULLETIN: '📰',
+  PGM_CALENDAR: '🗓️',
+  PGM_TALENT: '🪙',
+  PGM_OFFERINGS: '🔒',
+  PGM_BOOK_REQ: '📚',
+  PGM_SMALLGROUP: '🕊️',
+  PGM_PRAYER: '🙏',
+  PGM_E_RECEIPT: '🧾',
+  PGM_E_VOUCHER: '📑',
+  PGM_BGM_ADMIN: '🎵',
+  PGM_MEDIA_QT: '▶️',
+  PGM_CHURCH_INFO: '⛪'
+};
+
+const PROGRAM_MODULE_KEY_MAP = {
+  PGM_ATTENDANCE: 'attendance',
+  PGM_WEEKLY_DUTY: 'weeklyDuty',
+  PGM_TALENT: 'talent',
+  PGM_OFFERINGS: 'offerings',
+  PGM_BOOK_REQ: 'bookRequest',
+  PGM_DARAKBANG: 'darakbang',
+  PGM_BGM_ADMIN: 'bgmAdmin'
+};
+
 export const PORTAL_SERVICES = [
-  { id: 'PGM_WOR_RES', icon: '🎟️', title: '예배참석예약', desc: '예배 24h~3h 전 예약 · 1.5배 적립', minRole: 2, active: true },
-  { id: 'PGM_WOR_ATT', icon: '✅', title: '출석현황 (화/금/안)', desc: '모바일 출석체크 및 현황 조회', minRole: 2, active: true, moduleKey: 'attendance' },
-  { id: 'PGM_SVC_DUTY', icon: '📋', title: '이번 주 담당표', desc: '예배·식사·설거지·주차 담당', minRole: 1, active: true, moduleKey: 'weeklyDuty' },
-  { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, moduleKey: 'talent', sheet: 'Talent_Ledger' },
+  { id: 'PGM_PROG_AUTH', icon: '🛡️', title: '프로그램·RBAC 권한관리', desc: '프로그램 사용여부 및 5단계 권한 제어', minRole: 5, active: true, sheet: 'Portal_Programs' },
+  { id: 'PGM_USER_ADMIN', icon: '👥', title: '회원·직분·소속반 관리', desc: '가입승인·권한등급·직분·소속반 관리', minRole: 5, active: true, sheet: 'Users_Master' },
+  { id: 'PGM_SYS_LOGS', icon: '📜', title: '시스템 설정 및 감사로그', desc: '시스템 설정 및 변경/승인 감사로그', minRole: 5, active: true, sheet: 'System_Logs' },
+  { id: 'PGM_FORECAST', icon: '📊', title: '참석예상인원 현황', desc: '예배별·소속반별 예약 및 출석 현황', minRole: 3, active: true, sheet: 'Worship_Reservations' },
+  { id: 'PGM_WEEKLY_DUTY', icon: '📋', title: '이번 주 / 다음 주 담당표', desc: '예배·식사·설거지·주차 담당표', minRole: 2, active: true, moduleKey: 'weeklyDuty' },
+  { id: 'PGM_CALENDAR', icon: '🗓️', title: '다산교회 통합 캘린더', desc: '교회 주요 일정 및 행사 캘린더', minRole: 1, active: true },
   { id: 'PGM_OFFERINGS', icon: '🔒', title: '헌금내역 조회', desc: '본인 전용 헌금내역 격리 조회', minRole: 2, active: true, moduleKey: 'offerings' },
   { id: 'PGM_BOOK_REQ', icon: '📚', title: '서적·교과책 신청조회', desc: '교과책 및 신앙서적 신청/배부', minRole: 2, active: true, moduleKey: 'bookRequest' },
+  { id: 'PGM_SMALLGROUP', icon: '🕊️', title: '안식일학교 9개반 소그룹', desc: '소그룹 반별 현황 및 보고서', minRole: 2, active: true, sheet: 'SmallGroup_Master' },
   { id: 'PGM_PRAYER', icon: '🙏', title: '중보기도신청', desc: '전체/교역자 비공개 기도제목 등록', minRole: 2, active: true, sheet: 'Prayer_Requests' },
-  { id: 'PGM_DARAKBANG', icon: '🔑', title: '다락방 ID·매뉴얼', desc: '신규발급·비번초기화 및 매뉴얼', minRole: 2, active: true, moduleKey: 'darakbang' },
-  { id: 'PGM_BGM_ADMIN', icon: '🎵', title: 'BGM 관리 (Lv.5)', desc: '통합DB BGM 곡 추가·삭제·선택', minRole: 5, active: true, moduleKey: 'bgmAdmin' }
+  { id: 'PGM_E_RECEIPT', icon: '🧾', title: '전자신청_기부금영수증', desc: '기부금영수증 발급 신청 및 조회', minRole: 2, active: true, sheet: 'Donation_Receipts' },
+  { id: 'PGM_E_VOUCHER', icon: '📑', title: '전자결재_지불결의서', desc: '부서 지출결의서 기안 및 결재', minRole: 4, active: true, sheet: 'Payment_Vouchers' },
+  { id: 'PGM_BGM_ADMIN', icon: '🎵', title: 'BGM 곡 관리 (Lv.5)', desc: '통합DB BGM 곡 추가·삭제·선택', minRole: 5, active: true, moduleKey: 'bgmAdmin' },
+  { id: 'PGM_MEDIA_QT', icon: '▶️', title: '온라인예배·갓모닝 새벽묵상', desc: '설교 및 갓모닝 새벽묵상 안내', minRole: 1, active: true, sheet: 'Site_Contents' },
+  { id: 'PGM_CHURCH_INFO', icon: '⛪', title: '교회소개·예배안내·7대 헌금', desc: '교회 안내, 오시는 길, 헌금 설명', minRole: 1, active: true, sheet: 'Site_Contents' },
+  { id: 'PGM_WOR_RES', icon: '🎟️', title: '예배참석예약', desc: '예배 24h~3h 전 예약 · 1.5배 적립', minRole: 2, active: true },
+  { id: 'PGM_WOR_ATT', icon: '✅', title: '출석현황 (화/금/안)', desc: '모바일 출석체크 및 현황 조회', minRole: 2, active: true, moduleKey: 'attendance' },
+  { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, moduleKey: 'talent', sheet: 'Talent_Ledger' },
+  { id: 'PGM_DARAKBANG', icon: '🔑', title: '다락방 ID·매뉴얼', desc: '신규발급·비번초기화 및 매뉴얼', minRole: 2, active: true, moduleKey: 'darakbang' }
 ];
+
+function isMobileViewport() {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
+function parseMinRoleLevel(rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (ROLE_CODE_TO_MIN_LEVEL[code]) return ROLE_CODE_TO_MIN_LEVEL[code];
+  const num = Number(code);
+  if (Number.isFinite(num) && num >= 1 && num <= 5) return num;
+  return 2;
+}
+
+function extractSheetNameFromRef(refText = '') {
+  const txt = String(refText || '').trim();
+  if (!txt) return '';
+  const knownSheets = [
+    'Portal_Programs', 'Users_Master', 'System_Logs', 'Worship_Reservations',
+    'Attendance_Log', 'Weekly_Duties', 'Talent_Ledger', 'Talent_Master',
+    'Offerings_Log', 'Book_Requests', 'SmallGroup_Master', 'SmallGroup_Reports',
+    'Prayer_Requests', 'Donation_Receipts', 'Payment_Vouchers', 'Site_Contents',
+    'BGM_Tracks', 'Suggestions', 'Staff_Votes', 'Checklists_Log',
+    'Dept_Budgets', 'Minutes_Archive', 'Key_Projects', 'Contracts_Admin'
+  ];
+  for (const s of knownSheets) {
+    if (txt.includes(s)) return s;
+  }
+  return '';
+}
+
+export function mapPortalProgramRowToService(row = {}, idx = 0) {
+  const activeFlag = String(row['사용여부'] ?? row.active ?? 'Y').trim().toUpperCase();
+  const isActive = !['N', 'NO', 'FALSE', '0', '미사용'].includes(activeFlag);
+  const location = String(row['노출위치'] ?? row.location ?? 'HUB').trim().toUpperCase();
+  const pcFlag = String(row['PC노출'] ?? row.pcVisible ?? 'Y').trim().toUpperCase();
+  const mobileFlag = String(row['모바일노출'] ?? row.mobileVisible ?? 'Y').trim().toUpperCase();
+
+  const programId = String(row['Program_ID'] || row.programId || row.id || `PGM_${idx + 1}`).trim();
+  const fallbackMeta = PORTAL_SERVICES.find(s => s.id === programId) || {};
+  const title = String(row['프로그램명'] || row.title || fallbackMeta.title || programId).trim();
+  const category = String(row['기능분류'] || row.category || '').trim();
+  const desc = String(
+    row['권한_보안_및_개발비고'] || row['간략설명'] || row.desc || fallbackMeta.desc || category || '다산교회 포털 서비스'
+  ).trim();
+  const minRole = parseMinRoleLevel(row['최소권한코드'] || row.minRoleCode || '');
+  const order = Number(row['정렬순서'] ?? row.order ?? (idx + 1) * 10);
+  const moduleKey = fallbackMeta.moduleKey || PROGRAM_MODULE_KEY_MAP[programId] || '';
+  const sheet = fallbackMeta.sheet || extractSheetNameFromRef(row['연동시트_및_참조소스'] || '');
+  const icon = fallbackMeta.icon || PROGRAM_ICON_MAP[programId] || '📌';
+
+  return {
+    id: programId,
+    icon,
+    title,
+    desc,
+    category,
+    minRole,
+    active: isActive,
+    location,
+    pcVisible: pcFlag !== 'N',
+    mobileVisible: mobileFlag !== 'N',
+    order: Number.isFinite(order) ? order : (idx + 1) * 10,
+    moduleKey,
+    sheet
+  };
+}
+
+function readCachedPortalPrograms() {
+  try {
+    const raw = localStorage.getItem(PORTAL_PROGRAMS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeCachedPortalPrograms(items) {
+  try {
+    if (Array.isArray(items) && items.length) {
+      localStorage.setItem(PORTAL_PROGRAMS_CACHE_KEY, JSON.stringify(items));
+    }
+  } catch (e) {}
+}
+
+export async function loadPortalProgramsMenu() {
+  if (!state.currentIdToken) {
+    const cached = readCachedPortalPrograms();
+    if (cached && cached.length) {
+      state.portalPrograms = cached;
+      return cached;
+    }
+    const defaultHub = PORTAL_SERVICES
+      .filter(s => s.active && (!s.location || s.location === 'HUB'))
+      .map((s, i) => ({
+        ...s,
+        location: s.location || 'HUB',
+        pcVisible: true,
+        mobileVisible: true,
+        order: s.order ?? (i + 1) * 10
+      }))
+      .sort((a, b) => a.order - b.order);
+    state.portalPrograms = defaultHub;
+    return defaultHub;
+  }
+
+  try {
+    const res = await callApi('querySheet', { sheetName: 'Portal_Programs' });
+    const rows = res && res.ok && Array.isArray(res.rows)
+      ? res.rows
+      : (Array.isArray(res?.data) ? res.data : []);
+
+    if (rows.length) {
+      const mapped = rows
+        .map((r, idx) => mapPortalProgramRowToService(r, idx))
+        .filter(item => item.active && item.location === 'HUB')
+        .sort((a, b) => a.order - b.order);
+
+      state.portalPrograms = mapped;
+      writeCachedPortalPrograms(mapped);
+      return mapped;
+    }
+  } catch (err) {
+    console.warn('[ServiceLauncherModule] Portal_Programs 조회 폴백:', err);
+  }
+
+  const cached = readCachedPortalPrograms();
+  if (cached && cached.length) {
+    state.portalPrograms = cached;
+    return cached;
+  }
+
+  const fallbackHub = PORTAL_SERVICES.filter(s => s.active && (!s.location || s.location === 'HUB'));
+  state.portalPrograms = fallbackHub;
+  return fallbackHub;
+}
+
+export function getVisiblePortalServices(userRole = state.currentRole) {
+  const userLv = ROLE_LEVEL[userRole] || 1;
+  const mobile = isMobileViewport();
+  const sourceList = Array.isArray(state.portalPrograms) && state.portalPrograms.length
+    ? state.portalPrograms
+    : PORTAL_SERVICES.filter(s => s.active && (!s.location || s.location === 'HUB'));
+
+  return [...sourceList]
+    .filter(item => {
+      if (item.active === false) return false;
+      if (item.location && item.location !== 'HUB') return false;
+      if (mobile && item.mobileVisible === false) return false;
+      if (!mobile && item.pcVisible === false) return false;
+      if (userLv < 5 && (item.minRole || 1) > userLv) return true; // 비활성 스타일로 노출하려면 true, 숨기려면 userLv >= minRole
+      return true;
+    })
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+}
 
 export function closeServiceModal() {
   document.getElementById('service-modal')?.classList.add('hidden');
@@ -199,11 +408,17 @@ export async function openServiceById(id) {
     return;
   }
 
-  const srv = PORTAL_SERVICES.find(s => s.id === id);
+  const pool = [
+    ...(Array.isArray(state.portalPrograms) ? state.portalPrograms : []),
+    ...PORTAL_SERVICES
+  ];
+  const srv = pool.find(s => s.id === id);
   if (!srv) return;
+
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
-  if (userLv < srv.minRole) {
-    alert(`[${getRoleNameByLevel(srv.minRole)}] 등급(Lv.${srv.minRole}) 이상 이용 가능합니다.`);
+  const minRole = srv.minRole || 1;
+  if (userLv < minRole) {
+    alert(`[${getRoleNameByLevel(minRole)}] 등급(Lv.${minRole}) 이상 이용 가능합니다.`);
     return;
   }
   if (srv.url && srv.url.startsWith('http')) {
@@ -222,9 +437,9 @@ export async function openServiceById(id) {
   };
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
-  document.getElementById('modal-icon').textContent = srv.icon;
+  document.getElementById('modal-icon').textContent = srv.icon || '📌';
   document.getElementById('modal-title').textContent = srv.title;
-  document.getElementById('modal-subtitle').textContent = srv.desc;
+  document.getElementById('modal-subtitle').textContent = srv.desc || '';
 
   if (srv.moduleKey && modMap[srv.moduleKey]) {
     const Mod = modMap[srv.moduleKey];

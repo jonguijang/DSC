@@ -1,5 +1,5 @@
 import { ROLE_DEFS, ROLE_LEVEL } from './core/config.js';
-import { state, initTheme, toggleTheme, renderWorshipOptionsHtml } from './core/state.js';
+import { state, initTheme, toggleTheme, renderWorshipOptionsHtml, getViewMode } from './core/state.js';
 import { callApi, fetchPublicHubData } from './core/api.js';
 import {
   extendSession,
@@ -13,8 +13,6 @@ import {
   openDscAccountGuideModal,
   closeDscAccountGuideModal
 } from './core/sessionAuth.js';
-import { getViewMode } from './core/state.js';
-import { TalentModule } from './modules/TalentModule.js';
 import {
   filterAttendanceRecords,
   resetAttendanceSearch
@@ -30,6 +28,8 @@ import {
 } from './modules/HomeHubModule.js';
 import {
   PORTAL_SERVICES,
+  loadPortalProgramsMenu,
+  getVisiblePortalServices,
   closeServiceModal,
   openWorshipReserveForm,
   handleWorshipReserveSubmit,
@@ -572,24 +572,28 @@ function renderPersonalizedCard() {
   applyMainChromeCollapse();
 }
 
-function renderAllBusinessMenu() {
+async function renderAllBusinessMenu(forceReload = false) {
   const grid = document.getElementById('all-business-menu-grid');
   const badge = document.getElementById('all-menu-role-badge');
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
   if (badge) badge.textContent = `Lv.${userLv} ${state.currentRole}`;
   if (!grid) return;
 
-  const list = PORTAL_SERVICES.filter(s => s.active || userLv >= 5);
+  if (forceReload || !Array.isArray(state.portalPrograms) || !state.portalPrograms.length) {
+    await loadPortalProgramsMenu();
+  }
+
+  const list = getVisiblePortalServices(state.currentRole);
   grid.innerHTML = list.map(s => {
-    const ok = userLv >= s.minRole && s.active;
+    const ok = userLv >= (s.minRole || 1) && s.active !== false;
     return `
       <button type="button" onclick="openServiceById('${s.id}')"
         class="p-3 rounded-xl border text-left transition ${ok
           ? 'bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700'
           : 'opacity-55 bg-gray-50 dark:bg-slate-800/40 border-gray-200 dark:border-slate-800'}">
         <div class="flex items-center justify-between gap-1">
-          <span class="text-base">${ok ? s.icon : '🔒'}</span>
-          <span class="text-[10px] font-semibold text-gray-400">Lv.${s.minRole}+</span>
+          <span class="text-base">${ok ? (s.icon || '📌') : '🔒'}</span>
+          <span class="text-[10px] font-semibold text-gray-400">Lv.${s.minRole || 1}+</span>
         </div>
         <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">${s.title}</div>
         <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate mt-0.5">${s.desc}</div>
@@ -602,7 +606,7 @@ function applyAllTabMode() {
   const menuPanel = document.getElementById('all-business-menu');
   if (galleryPanel) galleryPanel.classList.toggle('hidden', allMenuExpanded);
   if (menuPanel) menuPanel.classList.toggle('hidden', !allMenuExpanded);
-  if (allMenuExpanded) renderAllBusinessMenu();
+  if (allMenuExpanded) renderAllBusinessMenu(false);
 }
 
 function toggleAllMenuExpanded(forceState = null) {
@@ -762,7 +766,7 @@ function renderMyTab() {
 function refreshAuthDependentViews() {
   syncSessionUI(performLogout);
   renderPersonalizedCard();
-  renderAllBusinessMenu();
+  renderAllBusinessMenu(true);
   if (state.currentTab === 'my') renderMyTab();
 }
 
@@ -909,6 +913,7 @@ async function init() {
   galleryMotionIndex = 0;
   syncGalleryMotionCycleUI();
   await initBgmTracksFromUnified();
+  await loadPortalProgramsMenu();
   allMenuExpanded = false;
   applyAllTabMode();
   smoothVerticalSlider.renderImmediate();
