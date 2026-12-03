@@ -94,7 +94,7 @@ export class EApprovalVoucherModule {
     this.title = '전자결재 지불결의서 진행관리';
     this.sheetName = '결재문서';
     this.viewMode = options.viewMode || getViewMode();
-    this.activeBox = 'pending'; // 'pending' | 'progress' | 'completed'
+    this.activeBox = 'pending'; // 'pending' | 'progress' | 'completed' | 'rejected'
     this.records = [];
     this.selectedDocNo = '';
     this.detailOpen = false; // 리스트 항목 클릭 시 팝업 표시
@@ -155,11 +155,23 @@ export class EApprovalVoucherModule {
     this.selectedDocNo = '';
   }
 
-  isCompletedStatus(item) {
+  isRejectedStatus(item) {
     const stage = String(item?.stageType || '').toUpperCase();
-    if (stage === 'APPROVED' || stage === 'REJECTED') return true;
+    if (stage === 'REJECTED') return true;
     const s = String(item?.['결재진행상태'] || '').trim();
-    return s.includes('최종결재완료') || s.includes('반려');
+    return s.includes('반려');
+  }
+
+  isApprovedCompletedStatus(item) {
+    if (!item || this.isRejectedStatus(item)) return false;
+    const stage = String(item?.stageType || '').toUpperCase();
+    if (stage === 'APPROVED') return true;
+    const s = String(item?.['결재진행상태'] || '').trim();
+    return s.includes('최종결재완료') || s.includes('결재완료');
+  }
+
+  isCompletedStatus(item) {
+    return this.isApprovedCompletedStatus(item) || this.isRejectedStatus(item);
   }
 
   isPendingForMe(item) {
@@ -191,17 +203,19 @@ export class EApprovalVoucherModule {
     let pending = 0;
     let progress = 0;
     let completed = 0;
+    let rejected = 0;
 
     for (const item of this.records) {
       if (this.isPendingForMe(item)) {
         pending += 1;
       }
       if (this.isRelatedToMe(item)) {
-        if (this.isCompletedStatus(item)) completed += 1;
+        if (this.isRejectedStatus(item)) rejected += 1;
+        else if (this.isApprovedCompletedStatus(item)) completed += 1;
         else progress += 1;
       }
     }
-    return { pending, progress, completed };
+    return { pending, progress, completed, rejected };
   }
 
   getListByBox(boxKey = this.activeBox) {
@@ -209,7 +223,10 @@ export class EApprovalVoucherModule {
       return this.records.filter(item => this.isPendingForMe(item));
     }
     if (boxKey === 'completed') {
-      return this.records.filter(item => this.isRelatedToMe(item) && this.isCompletedStatus(item));
+      return this.records.filter(item => this.isRelatedToMe(item) && this.isApprovedCompletedStatus(item));
+    }
+    if (boxKey === 'rejected') {
+      return this.records.filter(item => this.isRelatedToMe(item) && this.isRejectedStatus(item));
     }
     return this.records.filter(item => this.isRelatedToMe(item) && !this.isCompletedStatus(item));
   }
@@ -355,7 +372,8 @@ export class EApprovalVoucherModule {
     const activeBoxObj = [
       { key: 'pending', label: '미결함', sub: '결재 대기 내역', count: counts.pending },
       { key: 'progress', label: '진행함', sub: '결재 진행 중', count: counts.progress },
-      { key: 'completed', label: '완료함', sub: '완료·반려 내역', count: counts.completed }
+      { key: 'completed', label: '완료함', sub: '결재 완료 내역', count: counts.completed },
+      { key: 'rejected', label: '반려함', sub: '반려된 내역', count: counts.rejected }
     ];
 
     const listHtml = currentList.length === 0
@@ -573,6 +591,3 @@ export class EApprovalVoucherModule {
     return this.buildMarkup();
   }
 }
-```[cite: 2]
-
-추가로 수정할 파일이나 다른 보완 사항이 있으시면 말씀해 주세요!
