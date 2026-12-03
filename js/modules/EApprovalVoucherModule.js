@@ -1,9 +1,16 @@
 import { ROLE_LEVEL } from '../core/config.js';
 import { state, getViewMode } from '../core/state.js';
 
-// 지불결의서 GAS 웹앱 기본 URL (결재상태 조회 API ?action=status 및 결재화면 ?docId=...&step=... 공용)
+// 지불결의서 GAS 웹앱 기본 URL (4종 결재함 API 및 결재화면 ?docId=...&step=... 공용)
 const VOUCHER_WEBAPP_URL =
   'https://script.google.com/macros/s/AKfycbzj1IsZgQrvbtET2bPos8NoBWJL77Zu5gkib-niYrKa0zKOV1Dx3_51pCorx9ipn01xQw/exec';
+
+const MAILBOX_CONFIGS = [
+  { key: 'pending', apiAction: 'inbox', label: '미결함', sub: '결재 대기 내역' },
+  { key: 'progress', apiAction: 'inprogress', label: '진행함', sub: '결재 진행 중' },
+  { key: 'completed', apiAction: 'completed', label: '완료함', sub: '결재 완료 내역' },
+  { key: 'rejected', apiAction: 'rejected', label: '반려함', sub: '반려된 내역' }
+];
 
 function escapeHtml(val) {
   return String(val ?? '')
@@ -20,9 +27,10 @@ function formatKrw(amount) {
   return n.toLocaleString('ko-KR') + '원';
 }
 
-function buildStatusApiUrl(params = {}) {
+function buildMailboxApiUrl(params = {}) {
   const url = new URL(VOUCHER_WEBAPP_URL);
-  url.searchParams.set('action', 'status');
+  if (params.action) url.searchParams.set('action', String(params.action).trim());
+  if (params.userEmail) url.searchParams.set('userEmail', String(params.userEmail).trim().toLowerCase());
   if (params.docId) url.searchParams.set('docId', String(params.docId).trim());
   if (params.applicant) url.searchParams.set('applicant', String(params.applicant).trim());
   if (params.account) url.searchParams.set('account', String(params.account).trim());
@@ -33,7 +41,7 @@ function buildStatusApiUrl(params = {}) {
 
 function fetchJsonp(url, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
-    const cbName = '__dscVoucherStatusCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+    const cbName = '__dscVoucherMailboxCb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
     const script = document.createElement('script');
     let settled = false;
 
@@ -48,7 +56,7 @@ function fetchJsonp(url, timeoutMs = 10000) {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error('결재상태 조회 API 응답 시간 초과'));
+      reject(new Error('결재함 조회 API 응답 시간 초과'));
     }, timeoutMs);
 
     window[cbName] = data => {
@@ -66,15 +74,15 @@ function fetchJsonp(url, timeoutMs = 10000) {
       settled = true;
       clearTimeout(timer);
       cleanup();
-      reject(new Error('결재상태 조회 API 스크립트 로드 실패'));
+      reject(new Error('결재함 조회 API 스크립트 로드 실패'));
     };
 
     document.body.appendChild(script);
   });
 }
 
-async function fetchVoucherStatusApi(params = {}) {
-  const baseUrl = buildStatusApiUrl(params);
+async function fetchVoucherApi(params = {}) {
+  const baseUrl = buildMailboxApiUrl(params);
 
   try {
     const res = await fetch(baseUrl, { method: 'GET', cache: 'no-store' });
@@ -96,11 +104,30 @@ export class EApprovalVoucherModule {
     this.viewMode = options.viewMode || getViewMode();
     this.activeBox = 'pending'; // 'pending' | 'progress' | 'completed' | 'rejected'
     this.records = [];
+    this.boxLists = {
+      pending: [],
+      progress: [],
+      completed: [],
+      rejected: []
+    };
+    this.boxCounts = {
+      pending: 0,
+      progress: 0,
+      completed: 0,
+      rejected: 0
+    };
     this.selectedDocNo = '';
     this.detailOpen = false; // 리스트 항목 클릭 시 팝업 표시
     this.isLive = false;
     this.lastError = '';
+    this.currentLookupEmail = '';
     this._keydownHandler = null;
+  }
+
+  resolveUserEmail() {
+    const profileEmail = String(state.currentUserProfile?.email || '').trim().toLowerCase();
+    if (profileEmail) return profileEmail;
+    return '';
   }
 
   normalizeStatusItem(item = {}, idx = 0) {
@@ -134,21 +161,75 @@ export class EApprovalVoucherModule {
       currentStep,
       approvalUrl,
       pdfUrl,
-      remarks
+      remarks,
+      box: item.box ? String(item.box).toUpperCase() : '',
+      isMyTurn: Boolean(item.isMyTurn),
+      involvedBy: Array.isArray(item.involvedBy) ? item.involvedBy : []
     };
   }
 
   async loadRecords() {
     this.lastError = '';
     this.detailOpen = false;
+    const userEmail = this.resolveUserEmail();
+    this.currentLookupEmail = userEmail;
+
     try {
-      const data = await fetchVoucherStatusApi({ limit: 100 });
-      const items = Array.isArray(data?.items) ? data.items : [];
-      this.records = items.map((item, idx) => this.normalizeStatusItem(item, idx));
-      this.isLive = true;
+      if (userEmail) {
+        const results = await Promise.all(
+          MAILBOX_CONFIGS.map(async cfg => {
+            const res = await fetchVoucherApi({
+              action: cfg.apiAction,
+              userEmail,
+              limit: 100
+            });
+            const items = Array.isArray(res?.items) ? res.items : [];
+            const normalized = items.map((item, idx) => this.normalizeStatusItem(item, idx));
+            const serverCount = typeof res?.count === 'number' ? res.count : normalized.length;
+            return { key: cfg.key, items: normalized, count: serverCount };
+          })
+        );
+
+        const nextLists = {
+          pending: [],
+          progress: [],
+          completed: [],
+          rejected: []
+        };
+        const nextCounts = {
+          pending: 0,
+          progress: 0,
+          completed: 0,
+          rejected: 0
+        };
+        const uniqueMap = new Map();
+
+        for (const r of results) {
+          nextLists[r.key] = r.items;
+          nextCounts[r.key] = r.count;
+          for (const rec of r.items) {
+            if (!uniqueMap.has(rec.Doc_No)) {
+              uniqueMap.set(rec.Doc_No, rec);
+            }
+          }
+        }
+
+        this.boxLists = nextLists;
+        this.boxCounts = nextCounts;
+        this.records = Array.from(uniqueMap.values());
+        this.isLive = true;
+      } else {
+        const data = await fetchVoucherApi({ action: 'status', limit: 100 });
+        const items = Array.isArray(data?.items) ? data.items : [];
+        this.records = items.map((item, idx) => this.normalizeStatusItem(item, idx));
+        this.rebuildFallbackBoxes();
+        this.isLive = true;
+      }
     } catch (err) {
-      console.warn('[EApprovalVoucherModule] 결재상태 조회 API 호출 실패:', err);
+      console.warn('[EApprovalVoucherModule] 결재함 조회 API 호출 실패:', err);
       this.records = [];
+      this.boxLists = { pending: [], progress: [], completed: [], rejected: [] };
+      this.boxCounts = { pending: 0, progress: 0, completed: 0, rejected: 0 };
       this.isLive = false;
       this.lastError = err && err.message ? err.message : '조회 실패';
     }
@@ -167,7 +248,7 @@ export class EApprovalVoucherModule {
     const stage = String(item?.stageType || '').toUpperCase();
     if (stage === 'APPROVED') return true;
     const s = String(item?.['결재진행상태'] || '').trim();
-    return s.includes('최종결재완료') || s.includes('결재완료');
+    return s.includes('최종결재완료') || s.includes('최종승인');
   }
 
   isCompletedStatus(item) {
@@ -199,36 +280,32 @@ export class EApprovalVoucherModule {
     );
   }
 
-  getBoxCounts() {
-    let pending = 0;
-    let progress = 0;
-    let completed = 0;
-    let rejected = 0;
+  rebuildFallbackBoxes() {
+    const pending = this.records.filter(item => this.isPendingForMe(item));
+    const progress = this.records.filter(item => this.isRelatedToMe(item) && !this.isCompletedStatus(item));
+    const completed = this.records.filter(item => this.isRelatedToMe(item) && this.isApprovedCompletedStatus(item));
+    const rejected = this.records.filter(item => this.isRelatedToMe(item) && this.isRejectedStatus(item));
 
-    for (const item of this.records) {
-      if (this.isPendingForMe(item)) {
-        pending += 1;
-      }
-      if (this.isRelatedToMe(item)) {
-        if (this.isRejectedStatus(item)) rejected += 1;
-        else if (this.isApprovedCompletedStatus(item)) completed += 1;
-        else progress += 1;
-      }
-    }
-    return { pending, progress, completed, rejected };
+    this.boxLists = { pending, progress, completed, rejected };
+    this.boxCounts = {
+      pending: pending.length,
+      progress: progress.length,
+      completed: completed.length,
+      rejected: rejected.length
+    };
+  }
+
+  getBoxCounts() {
+    return {
+      pending: this.boxCounts.pending ?? 0,
+      progress: this.boxCounts.progress ?? 0,
+      completed: this.boxCounts.completed ?? 0,
+      rejected: this.boxCounts.rejected ?? 0
+    };
   }
 
   getListByBox(boxKey = this.activeBox) {
-    if (boxKey === 'pending') {
-      return this.records.filter(item => this.isPendingForMe(item));
-    }
-    if (boxKey === 'completed') {
-      return this.records.filter(item => this.isRelatedToMe(item) && this.isApprovedCompletedStatus(item));
-    }
-    if (boxKey === 'rejected') {
-      return this.records.filter(item => this.isRelatedToMe(item) && this.isRejectedStatus(item));
-    }
-    return this.records.filter(item => this.isRelatedToMe(item) && !this.isCompletedStatus(item));
+    return Array.isArray(this.boxLists[boxKey]) ? this.boxLists[boxKey] : [];
   }
 
   getApplyPageUrl() {
@@ -248,6 +325,8 @@ export class EApprovalVoucherModule {
 
   findItemByDocNo(docNo) {
     if (!docNo) return null;
+    const fromCurrent = this.getListByBox(this.activeBox).find(r => r.Doc_No === docNo);
+    if (fromCurrent) return fromCurrent;
     return this.records.find(r => r.Doc_No === docNo) || null;
   }
 
@@ -400,11 +479,15 @@ export class EApprovalVoucherModule {
             </button>`;
         }).join('');
 
+    const statusLabel = this.isLive
+      ? `🟢 4종 결재함 API 연동됨${this.currentLookupEmail ? ` (${escapeHtml(this.currentLookupEmail)})` : ''}`
+      : `🟡 조회 연결 대기${this.lastError ? ` (${escapeHtml(this.lastError)})` : ''}`;
+
     return `
       <div id="evoucher-module-root" class="space-y-2.5 text-xs">
-        <div class="flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400 px-0.5">
-          <span>${this.isLive ? '🟢 결재상태 조회 API 연동됨' : `🟡 조회 연결 대기${this.lastError ? ` (${this.lastError})` : ''}`}</span>
-          <span>총 ${this.records.length}건</span>
+        <div class="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-slate-400 px-0.5">
+          <span class="truncate">${statusLabel}</span>
+          <span class="shrink-0">관련 ${this.records.length}건</span>
         </div>
 
         <div class="flex flex-row items-start gap-2.5 sm:gap-3">
