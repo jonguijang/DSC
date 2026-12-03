@@ -5,6 +5,7 @@ import {
   openDscAccountGuideModal,
   closeDscAccountGuideModal
 } from './core/sessionAuth.js';
+import { openAllMenusModal } from './modules/HubAllMenusModule.js';
 import {
   filterAttendanceRecords,
   resetAttendanceSearch
@@ -88,7 +89,7 @@ Object.assign(window, {
   toggleDasanCalendarViewMode: () => {
     window.__dscHubCalendarViewMode = window.__dscHubCalendarViewMode === 'embed' ? 'list' : 'embed';
     renderMyTab();
-  },
+  },  
   openDasanCalendarModal: idx => openDasanCalendarModal(state, idx),
   toggleHubNoticeDetail: id => {
     window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId === id ? '' : id;
@@ -99,6 +100,7 @@ Object.assign(window, {
     renderMyTab();
   },
   openNoticesModal: () => openNoticesModal(state),
+  openAllMenusModal: () => openAllMenusModal(state, showToast),
   openScheduleLeaders: idx => openScheduleLeadersModal(state, idx),
   openWeeklyDutyAdmin: () => openWeeklyDutyAdminModal(state, () => {
     if (state.currentTab === 'my') renderMyTab();
