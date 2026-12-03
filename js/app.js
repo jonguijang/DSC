@@ -35,6 +35,7 @@ import {
 import {
   configureBgmPlayer,
   toggleBgmPlayback,
+  toggleBgmRepeatMode,
   playNextBgmTrack,
   toggleVideoStageVisibility,
   setVideoStageVisible,
@@ -104,6 +105,7 @@ Object.assign(window, {
   }, showToast),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
   toggleBgmPlayback,
+  toggleBgmRepeatMode,
   playNextBgmTrack,
   toggleVideoStageVisibility,
   setVideoStageVisible,
