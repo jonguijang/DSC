@@ -215,7 +215,9 @@ export class EApprovalVoucherModule {
   }
 
   getApplyPageUrl() {
-    return VOUCHER_WEBAPP_URL;
+    const url = new URL(VOUCHER_WEBAPP_URL);
+    url.searchParams.set('authuser', '1');
+    return url.toString();
   }
 
   getApprovalPageUrl(item) {
@@ -371,9 +373,11 @@ export class EApprovalVoucherModule {
                 <span class="font-bold text-[11px] sm:text-xs text-navy dark:text-white line-clamp-2">${escapeHtml(item['지출항목'])}</span>
                 <span class="text-[11px] sm:text-xs font-extrabold text-amber-700 dark:text-gold shrink-0">${escapeHtml(formatKrw(item['청구금액']))}</span>
               </div>
-              <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-gray-500 dark:text-slate-400 mt-1">
-                <span class="truncate">${escapeHtml(item['부서명'])} · ${escapeHtml(item['기안자'])} · ${escapeHtml(item['기안일자'])}</span>
-                <span class="font-semibold shrink-0">${escapeHtml(item['결재진행상태'])}</span>
+              <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-1 break-words leading-snug">
+                ${escapeHtml(item['부서명'])} · ${escapeHtml(item['기안자'])} · ${escapeHtml(item['기안일자'])}
+              </div>
+              <div class="text-[10px] font-semibold text-gray-600 dark:text-slate-300 mt-1 break-all sm:break-words leading-relaxed">
+                ${escapeHtml(item['결재진행상태'])}
               </div>
             </button>`;
         }).join('');
@@ -569,3 +573,6 @@ export class EApprovalVoucherModule {
     return this.buildMarkup();
   }
 }
+```[cite: 2]
+
+추가로 수정할 파일이나 다른 보완 사항이 있으시면 말씀해 주세요!
