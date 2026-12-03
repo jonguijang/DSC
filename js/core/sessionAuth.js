@@ -4,27 +4,44 @@ import { callApi, loadSmallGroupMaster } from './api.js';
 
 const SESSION_KEY = 'dsc_portal_session_v4';
 const SESSION_MS = 10 * 60 * 1000;
+const AUTO_EXTEND_THROTTLE_MS = 5000;
 
 let sessionTimerHandle = null;
 let gisInitialized = false;
+let lastAutoExtendAt = 0;
+let activityListenerBound = false;
+
+function formatRemainMmss(expiresAt) {
+  const sec = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+function updateCountdownDom(expiresAt) {
+  const c = document.getElementById('session-countdown');
+  if (c && expiresAt) {
+    c.textContent = formatRemainMmss(expiresAt);
+  }
+}
 
 export function saveSession(role, profile = null, idToken = '') {
   if (!role || role === '외부인') {
     localStorage.removeItem(SESSION_KEY);
     return;
   }
+  const expiresAt = Date.now() + SESSION_MS;
   localStorage.setItem(SESSION_KEY, JSON.stringify({
     role,
     profile,
     idToken,
-    expiresAt: Date.now() + SESSION_MS
+    expiresAt
   }));
+  updateCountdownDom(expiresAt);
 }
 
 export function loadSession() {
   try {
     const d = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-    if (!d || Date.now() >= d.expiresAt) {
+    if (!d || !d.expiresAt || Date.now() >= d.expiresAt) {
       localStorage.removeItem(SESSION_KEY);
       return null;
     }
@@ -34,12 +51,45 @@ export function loadSession() {
   }
 }
 
-export function extendSession() {
+export function extendSession({ force = false } = {}) {
   const d = loadSession();
   if (!d) return false;
-  d.expiresAt = Date.now() + SESSION_MS;
-  localStorage.setItem(SESSION_KEY, JSON.stringify(d));
+
+  const now = Date.now();
+  if (!force && now - lastAutoExtendAt < AUTO_EXTEND_THROTTLE_MS) {
+    return true;
+  }
+
+  lastAutoExtendAt = now;
+  d.expiresAt = now + SESSION_MS;
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(d));
+  } catch (e) {
+    return false;
+  }
+  updateCountdownDom(d.expiresAt);
   return true;
+}
+
+export function bindSessionActivityAutoExtend() {
+  if (activityListenerBound || typeof document === 'undefined') return;
+  activityListenerBound = true;
+
+  document.addEventListener('click', event => {
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const actionEl = target.closest('button, [role="button"], a[href], input[type="submit"], input[type="button"]');
+    if (!actionEl) return;
+
+    const lv = ROLE_LEVEL[state.currentRole] || 1;
+    if (lv < 2) return;
+
+    const currentSession = loadSession();
+    if (!currentSession) return;
+
+    extendSession({ force: false });
+  }, { capture: true });
 }
 
 export function startSessionLoop(onTick, onExpire) {
@@ -62,12 +112,16 @@ export function startSessionLoop(onTick, onExpire) {
   sessionTimerHandle = setInterval(tick, 1000);
 }
 
-export function restoreSavedSession() {
+export function restoreSavedSession({ autoExtend = true } = {}) {
   const saved = loadSession();
   if (saved) {
     state.currentIdToken = saved.idToken || '';
     state.currentUserProfile = saved.profile || null;
     state.currentRole = normalizeRoleName(saved.role || '외부인');
+    if (autoExtend && (ROLE_LEVEL[state.currentRole] || 1) >= 2) {
+      extendSession({ force: true });
+      return loadSession();
+    }
   }
   return saved;
 }
@@ -120,6 +174,7 @@ export function renderPersonalizedCardHtml() {
 
 export function clearSessionState() {
   localStorage.removeItem(SESSION_KEY);
+  lastAutoExtendAt = 0;
   state.currentIdToken = '';
   state.currentUserProfile = null;
   state.currentRole = '외부인';

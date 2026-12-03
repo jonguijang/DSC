@@ -1,6 +1,7 @@
 import { state, initTheme, toggleTheme, renderWorshipOptionsHtml } from './core/state.js';
 import {
   restoreSavedSession,
+  bindSessionActivityAutoExtend,
   openDscAccountGuideModal,
   closeDscAccountGuideModal
 } from './core/sessionAuth.js';
@@ -72,6 +73,7 @@ import {
 
 configureBgmPlayer({ showToast });
 bindInstallPromptListener();
+bindSessionActivityAutoExtend();
 
 Object.assign(window, {
   toggleTheme,
@@ -155,7 +157,7 @@ async function init() {
   smoothVerticalSlider.preloadNextItem();
   smoothVerticalSlider.startLoop();
   bindVerticalSwipe();
-  restoreSavedSession();
+  restoreSavedSession({ autoExtend: true });
   refreshAuthDependentViews();
   updateCountdown();
   setInterval(updateCountdown, 1000);
