@@ -21,7 +21,16 @@ let bgmPlaying = false;
 let videoStageVisible = false;
 let galleryMotionIndex = 0;
 let bgmRepeatMode = 'all'; // 'one' (1: 현재 곡 반복) | 'all' (A: 다음 곡/전체 순환 재생)
+
+let ytApiReady = false;
+let ytApiLoading = false;
+let ytPlayerInstance = null;
+let ytPlayerVideoId = '';
 let ytMessageListenerBound = false;
+let trackEndMonitorHandle = null;
+let lastHandledEndedVideoId = '';
+let lastHandledEndedAt = 0;
+
 let hooks = {
   showToast: null
 };
@@ -114,9 +123,159 @@ function syncRepeatModeButtonUI() {
 
 function buildEmbedUrl(vid, shouldAutoplay = true, mode = bgmRepeatMode) {
   const autoplayParam = shouldAutoplay ? 1 : 0;
-  // '1' 모드: 단일 영상 루프, 'A' 모드: 곡 종료 시 다음 곡 이동 처리
   const loopParam = mode === 'one' ? `&loop=1&playlist=${encodeURIComponent(vid)}` : '&loop=0';
-  return `https://www.youtube.com/embed/${vid}?autoplay=${autoplayParam}${loopParam}&playsinline=1&rel=0&enablejsapi=1`;
+  const originParam =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin.startsWith('http')
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : '';
+  return `https://www.youtube.com/embed/${vid}?autoplay=${autoplayParam}${loopParam}&playsinline=1&rel=0&enablejsapi=1${originParam}`;
+}
+
+function notifyIframeListening() {
+  const iframe = document.getElementById('dsc-continuous-media-iframe');
+  if (!iframe || !iframe.contentWindow) return;
+  try {
+    iframe.contentWindow.postMessage(JSON.stringify({
+      event: 'listening',
+      id: iframe.id || 'dsc-continuous-media-iframe',
+      channel: 'widget'
+    }), '*');
+  } catch (e) {}
+}
+
+function handleTrackEnded(sourceVideoId = '') {
+  if (!bgmPlaying) return;
+  const currentTrack = getActiveBgmTrack();
+  const vid = sourceVideoId || extractYouTubeVideoId(currentTrack?.videoId) || '';
+  const now = Date.now();
+
+  if (vid && vid === lastHandledEndedVideoId && now - lastHandledEndedAt < 2500) {
+    return;
+  }
+  lastHandledEndedVideoId = vid;
+  lastHandledEndedAt = now;
+
+  if (bgmRepeatMode === 'one') {
+    if (ytPlayerInstance && typeof ytPlayerInstance.seekTo === 'function') {
+      try {
+        ytPlayerInstance.seekTo(0, true);
+        ytPlayerInstance.playVideo?.();
+        return;
+      } catch (e) {}
+    }
+    sendYouTubeCommand('seekTo', [0, true]);
+    sendYouTubeCommand('playVideo');
+    return;
+  }
+
+  playNextBgmTrack({ autoTriggered: true, keepOpenModal: true });
+}
+
+function ensureYouTubeIframeApiLoaded() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.YT && typeof window.YT.Player === 'function') {
+    ytApiReady = true;
+    return;
+  }
+  if (ytApiLoading) return;
+  ytApiLoading = true;
+
+  const prevReady = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    ytApiReady = true;
+    ytApiLoading = false;
+    if (typeof prevReady === 'function') {
+      try { prevReady(); } catch (e) {}
+    }
+    const track = getActiveBgmTrack();
+    if (track) {
+      mountMediaIframeForTrack(track, bgmPlaying || videoStageVisible);
+    }
+  };
+
+  const existingScript = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+  if (!existingScript) {
+    const script = document.createElement('script');
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.async = true;
+    document.head.appendChild(script);
+  }
+}
+
+function attachYtPlayer(iframe, vid, shouldAutoplay) {
+  if (!iframe || !vid) return;
+  ensureYouTubeIframeApiLoaded();
+
+  if (!window.YT || typeof window.YT.Player !== 'function') {
+    setTimeout(() => notifyIframeListening(), 300);
+    setTimeout(() => notifyIframeListening(), 1200);
+    return;
+  }
+
+  if (ytPlayerInstance && ytPlayerVideoId === vid) {
+    return;
+  }
+
+  if (ytPlayerInstance && typeof ytPlayerInstance.destroy === 'function') {
+    try { ytPlayerInstance.destroy(); } catch (e) {}
+    ytPlayerInstance = null;
+    ytPlayerVideoId = '';
+  }
+
+  try {
+    ytPlayerVideoId = vid;
+    ytPlayerInstance = new window.YT.Player(iframe, {
+      events: {
+        onReady: event => {
+          notifyIframeListening();
+          if (shouldAutoplay || bgmPlaying) {
+            try { event.target.playVideo(); } catch (e) {}
+          }
+        },
+        onStateChange: event => {
+          if (event && event.data === 0) {
+            handleTrackEnded(vid);
+          } else if (event && event.data === 1) {
+            bgmPlaying = true;
+            syncMediaStageAndButtonUI();
+          } else if (event && event.data === 2 && !videoStageVisible) {
+            // 일시정지 상태 동기화
+          }
+        }
+      }
+    });
+  } catch (e) {
+    ytPlayerInstance = null;
+    ytPlayerVideoId = '';
+  }
+}
+
+function startTrackEndMonitor() {
+  if (trackEndMonitorHandle) return;
+  trackEndMonitorHandle = setInterval(() => {
+    if (!bgmPlaying) return;
+    notifyIframeListening();
+
+    if (
+      ytPlayerInstance &&
+      typeof ytPlayerInstance.getPlayerState === 'function' &&
+      typeof ytPlayerInstance.getCurrentTime === 'function' &&
+      typeof ytPlayerInstance.getDuration === 'function'
+    ) {
+      try {
+        const playerState = ytPlayerInstance.getPlayerState();
+        if (playerState === 0) {
+          handleTrackEnded(ytPlayerVideoId);
+          return;
+        }
+        const duration = Number(ytPlayerInstance.getDuration() || 0);
+        const current = Number(ytPlayerInstance.getCurrentTime() || 0);
+        if (duration > 5 && current >= duration - 0.8 && playerState !== 1) {
+          handleTrackEnded(ytPlayerVideoId);
+        }
+      } catch (e) {}
+    }
+  }, 1500);
 }
 
 export function mountMediaIframeForTrack(track, shouldAutoplay = true) {
@@ -137,14 +296,26 @@ export function mountMediaIframeForTrack(track, shouldAutoplay = true) {
     iframe.allowFullscreen = true;
     iframe.dataset.videoId = vid;
     iframe.dataset.repeatMode = bgmRepeatMode;
+    iframe.addEventListener('load', () => {
+      notifyIframeListening();
+      attachYtPlayer(iframe, vid, shouldAutoplay || bgmPlaying);
+    });
     iframe.src = nextSrc;
     wrap.appendChild(iframe);
   } else if (iframe.dataset.videoId !== vid || iframe.dataset.repeatMode !== bgmRepeatMode) {
+    if (ytPlayerInstance && typeof ytPlayerInstance.destroy === 'function') {
+      try { ytPlayerInstance.destroy(); } catch (e) {}
+      ytPlayerInstance = null;
+      ytPlayerVideoId = '';
+    }
+    lastHandledEndedVideoId = '';
+    lastHandledEndedAt = 0;
     iframe.dataset.videoId = vid;
     iframe.dataset.repeatMode = bgmRepeatMode;
     iframe.src = nextSrc;
   }
 
+  attachYtPlayer(iframe, vid, shouldAutoplay || bgmPlaying);
   return iframe;
 }
 
@@ -152,6 +323,7 @@ export function sendYouTubeCommand(func, args = []) {
   const iframe = document.getElementById('dsc-continuous-media-iframe');
   if (!iframe || !iframe.contentWindow) return;
   try {
+    notifyIframeListening();
     iframe.contentWindow.postMessage(JSON.stringify({
       event: 'command',
       func,
@@ -161,6 +333,9 @@ export function sendYouTubeCommand(func, args = []) {
 }
 
 function bindYouTubePlayerEvents() {
+  ensureYouTubeIframeApiLoaded();
+  startTrackEndMonitor();
+
   if (ytMessageListenerBound || typeof window === 'undefined') return;
   ytMessageListenerBound = true;
 
@@ -181,14 +356,8 @@ function bindYouTubePlayerEvents() {
         ? payload.info
         : (payload.info && typeof payload.info.playerState === 'number' ? payload.info.playerState : null);
 
-    // YouTube PlayerState.ENDED === 0
     if (stateCode === 0 && bgmPlaying) {
-      if (bgmRepeatMode === 'one') {
-        sendYouTubeCommand('seekTo', [0, true]);
-        sendYouTubeCommand('playVideo');
-      } else {
-        playNextBgmTrack({ autoTriggered: true });
-      }
+      handleTrackEnded(ytPlayerVideoId);
     }
   });
 }
@@ -260,6 +429,11 @@ export function toggleBgmRepeatMode() {
   if (iframe && track) {
     const vid = extractYouTubeVideoId(track.videoId);
     if (vid) {
+      if (ytPlayerInstance && typeof ytPlayerInstance.destroy === 'function') {
+        try { ytPlayerInstance.destroy(); } catch (e) {}
+        ytPlayerInstance = null;
+        ytPlayerVideoId = '';
+      }
       iframe.dataset.videoId = vid;
       iframe.dataset.repeatMode = bgmRepeatMode;
       iframe.src = buildEmbedUrl(vid, bgmPlaying || videoStageVisible, bgmRepeatMode);
@@ -324,11 +498,19 @@ export function toggleBgmPlayback() {
 
   if (!bgmPlaying) {
     bgmPlaying = true;
+    lastHandledEndedVideoId = '';
+    lastHandledEndedAt = 0;
+    if (ytPlayerInstance && typeof ytPlayerInstance.playVideo === 'function') {
+      try { ytPlayerInstance.playVideo(); } catch (e) {}
+    }
     sendYouTubeCommand('playVideo');
     syncMediaStageAndButtonUI();
     toast(`♪ '${track ? track.title : 'BGM'}' 재생을 시작합니다.`);
   } else {
     bgmPlaying = false;
+    if (ytPlayerInstance && typeof ytPlayerInstance.pauseVideo === 'function') {
+      try { ytPlayerInstance.pauseVideo(); } catch (e) {}
+    }
     sendYouTubeCommand('pauseVideo');
     syncMediaStageAndButtonUI();
     toast('BGM을 일시정지했습니다.');
@@ -356,13 +538,19 @@ export async function playNextBgmTrack(options = {}) {
 
   activeBgmTrackId = nextTrack.id;
   bgmPlaying = true;
+  lastHandledEndedVideoId = '';
+  lastHandledEndedAt = 0;
   saveLocalBgmState(ordered, activeBgmTrackId);
   mountMediaIframeForTrack(nextTrack, true);
+
+  if (ytPlayerInstance && typeof ytPlayerInstance.playVideo === 'function') {
+    try { ytPlayerInstance.playVideo(); } catch (e) {}
+  }
   sendYouTubeCommand('playVideo');
   syncMediaStageAndButtonUI();
 
   const modalVisible = !document.getElementById('service-modal')?.classList.contains('hidden');
-  if (modalVisible) {
+  if (modalVisible && !options.keepOpenModal) {
     await openBgmManagerPage();
   }
 
@@ -390,6 +578,9 @@ export function setVideoStageVisible(visible) {
   mountMediaIframeForTrack(track, true);
   if (videoStageVisible) {
     bgmPlaying = true;
+    if (ytPlayerInstance && typeof ytPlayerInstance.playVideo === 'function') {
+      try { ytPlayerInstance.playVideo(); } catch (e) {}
+    }
     sendYouTubeCommand('playVideo');
   }
   syncMediaStageAndButtonUI();
