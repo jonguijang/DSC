@@ -13,12 +13,15 @@ import {
 } from './BgmAdminModule.js';
 
 const GALLERY_MOTION_CYCLE = ['up', 'down', 'stop'];
+const BGM_REPEAT_MODE_STORAGE_KEY = 'dsc_bgm_repeat_mode_v1'; // 'one' | 'all'
 
 let bgmTracks = [];
 let activeBgmTrackId = '';
 let bgmPlaying = false;
 let videoStageVisible = false;
 let galleryMotionIndex = 0;
+let bgmRepeatMode = 'all'; // 'one' (1: 현재 곡 반복) | 'all' (A: 다음 곡/전체 순환 재생)
+let ytMessageListenerBound = false;
 let hooks = {
   showToast: null
 };
@@ -41,6 +44,25 @@ function requireBgmAdminLv5(actionName = 'BGM 추가/수정/삭제') {
   return false;
 }
 
+function loadSavedBgmRepeatMode() {
+  try {
+    const saved = localStorage.getItem(BGM_REPEAT_MODE_STORAGE_KEY);
+    return saved === 'one' ? 'one' : 'all';
+  } catch (e) {
+    return 'all';
+  }
+}
+
+function saveBgmRepeatMode(mode) {
+  try {
+    localStorage.setItem(BGM_REPEAT_MODE_STORAGE_KEY, mode === 'one' ? 'one' : 'all');
+  } catch (e) {}
+}
+
+export function getBgmRepeatMode() {
+  return bgmRepeatMode;
+}
+
 export function getOrderedBgmTracks() {
   bgmTracks = sortTracksByPriorityAsc(bgmTracks);
   return bgmTracks;
@@ -51,6 +73,52 @@ export function getActiveBgmTrack() {
   return ordered.find(t => t.id === activeBgmTrackId) || ordered[0] || DEFAULT_BGM_TRACKS[0];
 }
 
+function ensureRepeatModeButton() {
+  const bgmBtn = document.getElementById('bgm-toggle-btn');
+  if (!bgmBtn || !bgmBtn.parentNode) return null;
+
+  let modeBtn = document.getElementById('bgm-repeat-mode-btn');
+  if (!modeBtn) {
+    modeBtn = document.createElement('button');
+    modeBtn.type = 'button';
+    modeBtn.id = 'bgm-repeat-mode-btn';
+    modeBtn.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleBgmRepeatMode();
+    });
+    bgmBtn.parentNode.insertBefore(modeBtn, bgmBtn);
+  } else if (modeBtn.nextElementSibling !== bgmBtn) {
+    bgmBtn.parentNode.insertBefore(modeBtn, bgmBtn);
+  }
+
+  return modeBtn;
+}
+
+function syncRepeatModeButtonUI() {
+  const modeBtn = ensureRepeatModeButton();
+  if (!modeBtn) return;
+
+  const isOne = bgmRepeatMode === 'one';
+  modeBtn.textContent = isOne ? '1' : 'A';
+  modeBtn.title = isOne
+    ? '1: 현재 실행되는 곡 반복 재생 (클릭 시 전체 순환 A로 전환)'
+    : 'A: 한 곡 끝나면 다음 곡 재생 · 끝까지 재생 후 첫 곡부터 재생 (클릭 시 1곡 반복으로 전환)';
+  modeBtn.setAttribute('aria-label', modeBtn.title);
+  modeBtn.setAttribute('aria-pressed', isOne ? 'true' : 'false');
+
+  modeBtn.className = isOne
+    ? 'w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-amber-500 dark:border-gold bg-amber-500 text-white dark:bg-gold dark:text-navyDark font-extrabold text-xs inline-flex items-center justify-center shrink-0 transition shadow-sm'
+    : 'w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-navy/40 dark:border-gold/60 bg-white dark:bg-slate-800 text-navy dark:text-gold font-extrabold text-xs inline-flex items-center justify-center shrink-0 transition hover:bg-skyBg dark:hover:bg-slate-700';
+}
+
+function buildEmbedUrl(vid, shouldAutoplay = true, mode = bgmRepeatMode) {
+  const autoplayParam = shouldAutoplay ? 1 : 0;
+  // '1' 모드: 단일 영상 루프, 'A' 모드: 곡 종료 시 다음 곡 이동 처리
+  const loopParam = mode === 'one' ? `&loop=1&playlist=${encodeURIComponent(vid)}` : '&loop=0';
+  return `https://www.youtube.com/embed/${vid}?autoplay=${autoplayParam}${loopParam}&playsinline=1&rel=0&enablejsapi=1`;
+}
+
 export function mountMediaIframeForTrack(track, shouldAutoplay = true) {
   const wrap = document.getElementById('bgm-video-frame-wrap');
   if (!wrap || !track) return null;
@@ -58,7 +126,7 @@ export function mountMediaIframeForTrack(track, shouldAutoplay = true) {
   if (!vid) return null;
 
   let iframe = document.getElementById('dsc-continuous-media-iframe');
-  const nextSrc = `https://www.youtube.com/embed/${vid}?autoplay=${shouldAutoplay ? 1 : 0}&loop=1&playlist=${vid}&playsinline=1&rel=0&enablejsapi=1`;
+  const nextSrc = buildEmbedUrl(vid, shouldAutoplay, bgmRepeatMode);
 
   if (!iframe) {
     iframe = document.createElement('iframe');
@@ -67,29 +135,68 @@ export function mountMediaIframeForTrack(track, shouldAutoplay = true) {
     iframe.className = 'w-full h-full border-0 block';
     iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
     iframe.allowFullscreen = true;
+    iframe.dataset.videoId = vid;
+    iframe.dataset.repeatMode = bgmRepeatMode;
     iframe.src = nextSrc;
     wrap.appendChild(iframe);
-  } else if (iframe.dataset.videoId !== vid) {
+  } else if (iframe.dataset.videoId !== vid || iframe.dataset.repeatMode !== bgmRepeatMode) {
+    iframe.dataset.videoId = vid;
+    iframe.dataset.repeatMode = bgmRepeatMode;
     iframe.src = nextSrc;
   }
 
-  iframe.dataset.videoId = vid;
   return iframe;
 }
 
-export function sendYouTubeCommand(func) {
+export function sendYouTubeCommand(func, args = []) {
   const iframe = document.getElementById('dsc-continuous-media-iframe');
   if (!iframe || !iframe.contentWindow) return;
   try {
     iframe.contentWindow.postMessage(JSON.stringify({
       event: 'command',
       func,
-      args: []
+      args
     }), '*');
   } catch (e) {}
 }
 
+function bindYouTubePlayerEvents() {
+  if (ytMessageListenerBound || typeof window === 'undefined') return;
+  ytMessageListenerBound = true;
+
+  window.addEventListener('message', event => {
+    if (!event || !event.data) return;
+    let payload = event.data;
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload);
+      } catch (e) {
+        return;
+      }
+    }
+    if (!payload || typeof payload !== 'object') return;
+
+    const stateCode =
+      payload.event === 'onStateChange'
+        ? payload.info
+        : (payload.info && typeof payload.info.playerState === 'number' ? payload.info.playerState : null);
+
+    // YouTube PlayerState.ENDED === 0
+    if (stateCode === 0 && bgmPlaying) {
+      if (bgmRepeatMode === 'one') {
+        sendYouTubeCommand('seekTo', [0, true]);
+        sendYouTubeCommand('playVideo');
+      } else {
+        playNextBgmTrack({ autoTriggered: true });
+      }
+    }
+  });
+}
+
 export function syncMediaStageAndButtonUI() {
+  bindYouTubePlayerEvents();
+  syncRepeatModeButtonUI();
+
   const track = getActiveBgmTrack();
   const container = document.getElementById('bgm-media-container');
   const videoHeader = document.getElementById('bgm-video-header');
@@ -141,6 +248,30 @@ export function syncMediaStageAndButtonUI() {
     bgmBtn.classList.toggle('text-white', bgmPlaying);
     bgmBtn.classList.toggle('dark:bg-gold', bgmPlaying);
     bgmBtn.classList.toggle('dark:text-navyDark', bgmPlaying);
+  }
+}
+
+export function toggleBgmRepeatMode() {
+  bgmRepeatMode = bgmRepeatMode === 'one' ? 'all' : 'one';
+  saveBgmRepeatMode(bgmRepeatMode);
+
+  const track = getActiveBgmTrack();
+  const iframe = document.getElementById('dsc-continuous-media-iframe');
+  if (iframe && track) {
+    const vid = extractYouTubeVideoId(track.videoId);
+    if (vid) {
+      iframe.dataset.videoId = vid;
+      iframe.dataset.repeatMode = bgmRepeatMode;
+      iframe.src = buildEmbedUrl(vid, bgmPlaying || videoStageVisible, bgmRepeatMode);
+    }
+  }
+
+  syncMediaStageAndButtonUI();
+
+  if (bgmRepeatMode === 'one') {
+    toast(`🔂 [1] 현재 곡('${track ? track.title : 'BGM'}') 반복 재생으로 전환했습니다.`);
+  } else {
+    toast('🔁 [A] 한 곡 끝나면 다음 곡 재생 · 끝까지 재생 후 첫 곡부터 재생으로 전환했습니다.');
   }
 }
 
@@ -204,9 +335,19 @@ export function toggleBgmPlayback() {
   }
 }
 
-export async function playNextBgmTrack() {
+export async function playNextBgmTrack(options = {}) {
   const ordered = getOrderedBgmTracks();
   if (!ordered.length) return;
+
+  if (options.autoTriggered && bgmRepeatMode === 'one') {
+    const currentTrack = getActiveBgmTrack();
+    bgmPlaying = true;
+    mountMediaIframeForTrack(currentTrack, true);
+    sendYouTubeCommand('seekTo', [0, true]);
+    sendYouTubeCommand('playVideo');
+    syncMediaStageAndButtonUI();
+    return;
+  }
 
   const currentIdx = ordered.findIndex(t => t.id === activeBgmTrackId);
   const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % ordered.length : 0;
@@ -227,7 +368,7 @@ export async function playNextBgmTrack() {
 
   toast(
     wrappedAround
-      ? `↻ 첫 곡(순서 ${nextTrack.order})으로 순환 재생: '${nextTrack.title}'`
+      ? `↻ 첫 곡(순서 ${nextTrack.order})부터 다시 재생: '${nextTrack.title}'`
       : `▶ 다음 곡(순서 ${nextTrack.order}): '${nextTrack.title}'`
   );
 }
@@ -288,6 +429,7 @@ export function cycleGalleryMotionMode() {
 }
 
 export async function initBgmTracksFromUnified() {
+  bgmRepeatMode = loadSavedBgmRepeatMode();
   bgmPlaying = false;
   videoStageVisible = false;
   galleryMotionIndex = 0;
@@ -429,3 +571,178 @@ export async function resetDefaultBgmTracks() {
   await openBgmManagerPage();
   toast('기본 BGM 목록으로 복원했습니다.');
 }
+```[cite: 15, 16]
+
+### `app_2.js` 전체 코드
+
+```javascript
+import { state, initTheme, toggleTheme, renderWorshipOptionsHtml } from './core/state.js';
+import {
+  restoreSavedSession,
+  bindSessionActivityAutoExtend,
+  openDscAccountGuideModal,
+  closeDscAccountGuideModal
+} from './core/sessionAuth.js';
+import {
+  filterAttendanceRecords,
+  resetAttendanceSearch
+} from './modules/AttendanceModule.js';
+import {
+  smoothVerticalSlider,
+  updateCountdown,
+  bindVerticalSwipe,
+  openNoticesModal,
+  openDasanCalendarModal,
+  openScheduleLeadersModal,
+  openWeeklyDutyAdminModal,
+  refreshScheduleInMyTab
+} from './modules/HomeHubModule.js';
+import {
+  loadPortalProgramsMenu,
+  closeServiceModal,
+  openWorshipReserveForm,
+  handleWorshipReserveSubmit,
+  handleTalentSubmit,
+  handlePrayerSubmit,
+  openServiceById,
+  openIdPasswordModal,
+  handlePublicIdResetSubmit,
+  openRoleDemoModal,
+  handleAttendanceSubmit
+} from './modules/ServiceLauncherModule.js';
+import {
+  configureBgmPlayer,
+  toggleBgmPlayback,
+  toggleBgmRepeatMode,
+  playNextBgmTrack,
+  toggleVideoStageVisibility,
+  setVideoStageVisible,
+  isVideoStageVisible,
+  openBgmManagerPage,
+  cycleGalleryMotionMode,
+  initBgmTracksFromUnified,
+  handleAddBgmTrackSubmit,
+  updateBgmTrackOrder,
+  selectAndPlayBgmTrack,
+  deleteBgmTrack,
+  resetDefaultBgmTracks
+} from './modules/BgmPlayerModule.js';
+import {
+  showToast,
+  readMainChromeCollapsed,
+  applyMainChromeCollapse,
+  toggleMainChromeCollapse,
+  bindHeaderCollapseButton,
+  toggleQuickFavorite,
+  setInitialAllTabMode,
+  toggleAllMenuExpanded,
+  resetToHomeView,
+  switchBottomTab,
+  setMyTabSubMode,
+  focusHub3Section,
+  renderMyTab,
+  refreshAuthDependentViews,
+  handleExtendSession,
+  changePreviewRole,
+  handleAuthClick,
+  triggerInstallShortcut,
+  bindInstallPromptListener,
+  loadHub
+} from './modules/PortalShellModule.js';
+
+configureBgmPlayer({ showToast });
+bindInstallPromptListener();
+bindSessionActivityAutoExtend();
+
+Object.assign(window, {
+  toggleTheme,
+  toggleMainChromeCollapse,
+  switchBottomTab,
+  toggleAllMenuExpanded,
+  resetToHomeView,
+  toggleQuickFavorite,
+  setMyTabSubMode,
+  focusHub3Section,
+  toggleDasanCalendarViewMode: () => {
+    window.__dscHubCalendarViewMode = window.__dscHubCalendarViewMode === 'embed' ? 'list' : 'embed';
+    renderMyTab();
+  },
+  openDasanCalendarModal: idx => openDasanCalendarModal(state, idx),
+  toggleHubNoticeDetail: id => {
+    window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId === id ? '' : id;
+    renderMyTab();
+  },
+  closeHubNoticeDetail: () => {
+    window.__dscHubExpandedNoticeId = '';
+    renderMyTab();
+  },
+  openNoticesModal: () => openNoticesModal(state),
+  openScheduleLeaders: idx => openScheduleLeadersModal(state, idx),
+  openWeeklyDutyAdmin: () => openWeeklyDutyAdminModal(state, () => {
+    if (state.currentTab === 'my') renderMyTab();
+  }, showToast),
+  refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
+  toggleBgmPlayback,
+  toggleBgmRepeatMode,
+  playNextBgmTrack,
+  toggleVideoStageVisibility,
+  setVideoStageVisible,
+  openBgmManagerModal: openBgmManagerPage,
+  handleAddBgmTrackSubmit,
+  updateBgmTrackOrder,
+  selectAndPlayBgmTrack,
+  deleteBgmTrack,
+  resetDefaultBgmTracks,
+  openWorshipReserveForm,
+  handleWorshipReserveSubmit: e => handleWorshipReserveSubmit(e, showToast),
+  handleTalentSubmit: e => handleTalentSubmit(e, showToast),
+  handlePrayerSubmit: e => handlePrayerSubmit(e, showToast),
+  openServiceById,
+  closeServiceModal,
+  openIdPasswordModal,
+  handlePublicIdResetSubmit: e => handlePublicIdResetSubmit(e, showToast),
+  triggerInstallShortcut,
+  openRoleDemoModal,
+  changePreviewRole,
+  handleAuthClick,
+  handleExtendSession,
+  handleAttendanceSubmit,
+  filterAttendanceRecords,
+  resetAttendanceSearch,
+  stepGallerySlide: d => {
+    if (isVideoStageVisible()) setVideoStageVisible(false);
+    smoothVerticalSlider.step(d);
+  },
+  cycleGalleryMotionMode,
+  setGalleryDirection: d => {
+    if (isVideoStageVisible() && d !== 0) setVideoStageVisible(false);
+    smoothVerticalSlider.setDirection(d);
+  },
+  syncWorshipTypeByDate: dateStr => {
+    const sel = document.getElementById('att-service-select');
+    if (sel) sel.innerHTML = renderWorshipOptionsHtml(dateStr);
+  },
+  openDscAccountGuideModal,
+  closeDscAccountGuideModal
+});
+
+async function init() {
+  initTheme();
+  bindHeaderCollapseButton();
+  applyMainChromeCollapse(readMainChromeCollapsed());
+  await initBgmTracksFromUnified();
+  await loadPortalProgramsMenu();
+  setInitialAllTabMode();
+  smoothVerticalSlider.renderImmediate();
+  smoothVerticalSlider.preloadNextItem();
+  smoothVerticalSlider.startLoop();
+  bindVerticalSwipe();
+  restoreSavedSession({ autoExtend: true });
+  refreshAuthDependentViews();
+  updateCountdown();
+  setInterval(updateCountdown, 1000);
+  loadHub();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
