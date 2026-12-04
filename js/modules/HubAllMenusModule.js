@@ -104,16 +104,30 @@ export const DEFAULT_PORTAL_MENUS = [
   {
     Menu_ID: 'MOD_ATTEND',
     영역구분: '신앙',
-    메뉴명: '출석현황 (화/금/안)',
-    간략설명: '모바일 출석체크 및 통계 조회',
+    메뉴명: '출석체크 등록 (화/금/안)',
+    간략설명: '모바일 출석체크 및 대리 출석 등록',
     아이콘: '✅',
-    모듈클래스명: 'AttendanceModule',
+    모듈클래스명: 'AttendanceCheckModule',
     외부링크URL: '',
     허용권한: '다산교회',
     PC노출: 'Y',
     모바일노출: 'Y',
     사용여부: 'Y',
     정렬순서: 200
+  },
+  {
+    Menu_ID: 'MOD_ATTEND_INQUIRY',
+    영역구분: '신앙',
+    메뉴명: '출석현황조회 (소그룹반별)',
+    간략설명: '소그룹반·예배구분·기간별 출석 현황 조회',
+    아이콘: '📊',
+    모듈클래스명: 'AttendanceInquiryModule',
+    외부링크URL: '',
+    허용권한: '다산교회',
+    PC노출: 'Y',
+    모바일노출: 'Y',
+    사용여부: 'Y',
+    정렬순서: 205
   },
   {
     Menu_ID: 'MOD_TALENT',

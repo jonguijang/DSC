@@ -1,12 +1,16 @@
 import { ROLE_DEFS, ROLE_LEVEL, getRoleNameByLevel } from '../core/config.js';
 import { state, getViewMode, getDefaultWorshipByDate } from '../core/state.js';
 import { callApi, resolveGroupByMemberName } from '../core/api.js';
-import { validateAttendanceDateAndService, AttendanceCheckModule,  AttendanceInquiryModule } from './AttendanceModule.js';
+import {
+  validateAttendanceDateAndService,
+  AttendanceCheckModule,
+  AttendanceInquiryModule,
+  AttendanceModule
+} from './AttendanceModule.js';
 import { WeeklyDutyModule } from './WeeklyDutyModule.js';
 import { DarakbangModule } from './DarakbangModule.js';
 import { OfferingsModule } from './OfferingsModule.js';
 import { BookRequestModule } from './BookRequestModule.js';
-import { AttendanceModule } from './AttendanceModule.js';
 import { TalentModule } from './TalentModule.js';
 import { BgmAdminModule } from './BgmAdminModule.js';
 import { getUpcomingWorshipSlots } from './HomeHubModule.js';
@@ -28,7 +32,9 @@ const PROGRAM_ICON_MAP = {
   PGM_SYS_LOGS: '📜',
   PGM_WORSHIP_RES: '🎟️',
   PGM_FORECAST: '📊',
+  PGM_WOR_ATT: '✅',
   PGM_ATTENDANCE: '✅',
+  PGM_ATTENDANCE_INQUIRY: '📊',
   PGM_WEEKLY_DUTY: '📋',
   PGM_BULLETIN: '📰',
   PGM_CALENDAR: '🗓️',
@@ -45,7 +51,9 @@ const PROGRAM_ICON_MAP = {
 };
 
 const PROGRAM_MODULE_KEY_MAP = {
-  PGM_ATTENDANCE: 'attendance',
+  PGM_WOR_ATT: 'attendanceCheck',
+  PGM_ATTENDANCE: 'attendanceCheck',
+  PGM_ATTENDANCE_INQUIRY: 'attendanceInquiry',
   PGM_WEEKLY_DUTY: 'weeklyDuty',
   PGM_TALENT: 'talent',
   PGM_OFFERINGS: 'offerings',
@@ -72,7 +80,8 @@ export const PORTAL_SERVICES = [
   { id: 'PGM_MEDIA_QT', icon: '▶️', title: '온라인예배·갓모닝 새벽묵상', desc: '설교 및 갓모닝 새벽묵상 안내', minRole: 1, active: true, sheet: 'Site_Contents' },
   { id: 'PGM_CHURCH_INFO', icon: '⛪', title: '교회소개·예배안내·7대 헌금', desc: '교회 안내, 오시는 길, 헌금 설명', minRole: 1, active: true, sheet: 'Site_Contents' },
   { id: 'PGM_WOR_RES', icon: '🎟️', title: '예배참석예약', desc: '예배 24h~3h 전 예약 · 1.5배 적립', minRole: 2, active: true },
-  { id: 'PGM_WOR_ATT', icon: '✅', title: '출석현황 (화/금/안)', desc: '모바일 출석체크 및 현황 조회', minRole: 2, active: true, moduleKey: 'attendance' },
+  { id: 'PGM_WOR_ATT', icon: '✅', title: '출석체크 등록 (화/금/안)', desc: '모바일 출석체크 및 대리 출석 등록', minRole: 2, active: true, moduleKey: 'attendanceCheck' },
+  { id: 'PGM_ATTENDANCE_INQUIRY', icon: '📊', title: '출석현황조회 (소그룹반별)', desc: '소그룹반·예배구분·기간별 출석 현황 조회', minRole: 2, active: true, moduleKey: 'attendanceInquiry', sheet: 'Attendance_Log' },
   { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, moduleKey: 'talent', sheet: 'Talent_Ledger' },
   { id: 'PGM_DARAKBANG', icon: '🔑', title: '다락방 ID·매뉴얼', desc: '신규발급·비번초기화 및 매뉴얼', minRole: 2, active: true, moduleKey: 'darakbang' }
 ];
@@ -228,7 +237,7 @@ export function getVisiblePortalServices(userRole = state.currentRole) {
       if (item.location && item.location !== 'HUB') return false;
       if (mobile && item.mobileVisible === false) return false;
       if (!mobile && item.pcVisible === false) return false;
-      if (userLv < 5 && (item.minRole || 1) > userLv) return true; // 비활성 스타일로 노출하려면 true, 숨기려면 userLv >= minRole
+      if (userLv < 5 && (item.minRole || 1) > userLv) return true;
       return true;
     })
     .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
@@ -433,6 +442,8 @@ export async function openServiceById(id) {
     darakbang: DarakbangModule,
     offerings: OfferingsModule,
     bookRequest: BookRequestModule,
+    attendanceCheck: AttendanceCheckModule,
+    attendanceInquiry: AttendanceInquiryModule,
     attendance: AttendanceModule,
     talent: TalentModule,
     bgmAdmin: BgmAdminModule,
