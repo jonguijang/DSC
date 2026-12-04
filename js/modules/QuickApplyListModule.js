@@ -76,9 +76,10 @@ export function normalizeQuickApplyRows(rows) {
     .map((r, idx) => {
       const rawUrl = String(r['외부링크URL'] ?? '').trim();
       const safeUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+      const rawName = String(r['항목명'] ?? r['메뉴명'] ?? '').trim();
       return {
         id: String(r['Link_ID'] ?? `QAL_${idx + 1}`).trim(),
-        name: String(r['항목명'] ?? '').trim(),
+        name: rawName,
         desc: String(r['간략설명'] ?? '').trim(),
         url: safeUrl,
         role: String(r['허용권한'] ?? '전체').trim(),
@@ -126,10 +127,10 @@ export async function openQuickApplyListModal(state, showToast) {
   const titleEl = document.getElementById('modal-title');
   const subEl = document.getElementById('modal-subtitle');
   if (iconEl) iconEl.textContent = '🔗';
-  if (titleEl) titleEl.textContent = '바로가기신청';
+  if (titleEl) titleEl.textContent = '바로가기 메뉴 관리';
   if (subEl) subEl.textContent = `${QUICK_APPLY_SHEET_NAME} 시트 연동 · 현재 전체 공개`;
 
-  body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500 dark:text-slate-400">바로가기신청 목록을 불러오는 중...</div>`;
+  body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500 dark:text-slate-400">바로가기 메뉴 목록을 불러오는 중...</div>`;
   modal.classList.remove('hidden');
 
   const items = await fetchQuickApplyLinks(state, true);

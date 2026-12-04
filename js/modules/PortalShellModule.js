@@ -1,3 +1,4 @@
+// PortalShellModule.js - 포털 셸·탭 전환·전체메뉴 연결
 import { ROLE_DEFS, ROLE_LEVEL } from '../core/config.js';
 import { state } from '../core/state.js';
 import { fetchPublicHubData } from '../core/api.js';
@@ -20,18 +21,11 @@ import {
 } from './HomeHubModule.js';
 import {
   PORTAL_SERVICES,
-  loadPortalProgramsMenu,
-  getVisiblePortalServices,
   closeServiceModal,
   openServiceById
 } from './ServiceLauncherModule.js';
 import { hideVideoStageIfOpen } from './BgmPlayerModule.js';
-
 import { renderPortalMenusGrid } from './PortalMenusViewModule.js';
-
-export async function renderAllBusinessMenu(forceReload = false) {
-  await renderPortalMenusGrid(state, { forceReload });
-}
 
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
@@ -179,36 +173,9 @@ export function renderPersonalizedCard() {
   applyMainChromeCollapse();
 }
 
-/*
 export async function renderAllBusinessMenu(forceReload = false) {
-  const grid = document.getElementById('all-business-menu-grid');
-  const badge = document.getElementById('all-menu-role-badge');
-  const userLv = ROLE_LEVEL[state.currentRole] || 1;
-  if (badge) badge.textContent = `Lv.${userLv} ${state.currentRole}`;
-  if (!grid) return;
-
-  if (forceReload || !Array.isArray(state.portalPrograms) || !state.portalPrograms.length) {
-    await loadPortalProgramsMenu();
-  }
-
-  const list = getVisiblePortalServices(state.currentRole);
-  grid.innerHTML = list.map(s => {
-    const ok = userLv >= (s.minRole || 1) && s.active !== false;
-    return `
-      <button type="button" onclick="openServiceById('${escapeAttr(s.id)}')"
-        class="p-3 rounded-xl border text-left transition ${ok
-          ? 'bg-skyBg/70 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border-gray-200 dark:border-slate-700'
-          : 'opacity-55 bg-gray-50 dark:bg-slate-800/40 border-gray-200 dark:border-slate-800'}">
-        <div class="flex items-center justify-between gap-1">
-          <span class="text-base">${ok ? (s.icon || '📌') : '🔒'}</span>
-          <span class="text-[10px] font-semibold text-gray-400">Lv.${s.minRole || 1}+</span>
-        </div>
-        <div class="font-bold text-xs text-navy dark:text-white mt-1 truncate">${escapeAttr(s.title)}</div>
-        <div class="text-[10px] text-gray-500 dark:text-slate-400 truncate mt-0.5">${escapeAttr(s.desc)}</div>
-      </button>`;
-  }).join('');
+  await renderPortalMenusGrid(state, { forceReload });
 }
-*/
 
 export function applyAllTabMode() {
   const galleryPanel = document.getElementById('home-gallery-panel');

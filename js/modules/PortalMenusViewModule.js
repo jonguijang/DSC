@@ -1,8 +1,23 @@
 // PortalMenusViewModule.js - Portal_Menus 시트 기반 전체메뉴 렌더링 로직 (1단계: 전체 공개)
 import { callApi } from '../core/api.js';
-import { escapeAttr } from './PortalShellModule.js';
+import { escapeAttr, showToast } from './PortalShellModule.js';
+import { openQuickApplyListModal } from './QuickApplyListModule.js';
 
 const FALLBACK_PORTAL_MENUS = [
+  {
+    Menu_ID: 'HUB_QUICK_APPLY',
+    영역구분: '신청허브',
+    메뉴명: '바로가기 메뉴 관리',
+    간략설명: '기부금영수증·월정헌금·제안함·서적·지불결의서',
+    아이콘: '🔗',
+    모듈클래스명: 'QuickApplyListModule',
+    외부링크URL: '',
+    허용권한: '전체',
+    PC노출: 'Y',
+    모바일노출: 'Y',
+    사용여부: 'Y',
+    정렬순서: 10
+  },
   {
     Menu_ID: 'HUB_VOUCHER',
     영역구분: '신청허브',
@@ -12,20 +27,6 @@ const FALLBACK_PORTAL_MENUS = [
     모듈클래스명: 'QuickLinkHubModule',
     외부링크URL: 'https://script.google.com/macros/s/AKfycbzj1IsZgQrvbtET2bPos8NoBWJL77Zu5gkib-niYrKa0zKOV1Dx3_51pCorx9ipn01xQw/exec',
     허용권한: '직원',
-    PC노출: 'Y',
-    모바일노출: 'Y',
-    사용여부: 'Y',
-    정렬순서: 10
-  },
-  {
-    Menu_ID: 'HUB_DONATION',
-    영역구분: '신청허브',
-    메뉴명: '전자신청_기부금영수증',
-    간략설명: '연말정산 기부금영수증 발급 신청',
-    아이콘: '📄',
-    모듈클래스명: 'QuickLinkHubModule',
-    외부링크URL: 'https://script.google.com/macros/s/AKfycbw75Xeot9g54yn8Fly_joTzjfDpRaoHXgeFSdmJAIsQ5bVslQv7ieHzDnwYK8T3P7AG/exec',
-    허용권한: '다산교회',
     PC노출: 'Y',
     모바일노출: 'Y',
     사용여부: 'Y',
@@ -286,8 +287,18 @@ export async function fetchPortalMenusSheetRows(state) {
   return FALLBACK_PORTAL_MENUS;
 }
 
-export function onPortalMenuCardClick(menuItem) {
+export function onPortalMenuCardClick(menuItem, state) {
   if (!menuItem) return;
+  if (
+    menuItem.id === 'HUB_QUICK_APPLY' ||
+    menuItem.id === 'HUB_DONATION' ||
+    menuItem.moduleClass === 'QuickApplyListModule' ||
+    menuItem.title === '바로가기 메뉴 관리' ||
+    menuItem.title === '바로가기신청'
+  ) {
+    openQuickApplyListModal(state, showToast);
+    return;
+  }
   if (menuItem.url) {
     window.open(menuItem.url, '_blank', 'noopener,noreferrer');
     return;
@@ -334,7 +345,7 @@ export async function renderPortalMenusGrid(state, options = {}) {
   grid.querySelectorAll('.portal-sheet-menu-card').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-portal-menu-id') || '';
-      onPortalMenuCardClick(byId.get(id));
+      onPortalMenuCardClick(byId.get(id), state);
     });
   });
 }
