@@ -179,6 +179,7 @@ export function renderPersonalizedCard() {
   applyMainChromeCollapse();
 }
 
+/*
 export async function renderAllBusinessMenu(forceReload = false) {
   const grid = document.getElementById('all-business-menu-grid');
   const badge = document.getElementById('all-menu-role-badge');
@@ -207,6 +208,7 @@ export async function renderAllBusinessMenu(forceReload = false) {
       </button>`;
   }).join('');
 }
+*/
 
 export function applyAllTabMode() {
   const galleryPanel = document.getElementById('home-gallery-panel');
