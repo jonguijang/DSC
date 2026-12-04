@@ -1,4 +1,4 @@
-// QuickApplyListModule.js - Quick_Apply_Links 시트 기반 바로가기신청 리스트 모듈 (1단계: 전체 공개)
+// QuickApplyListModule.js - Quick_Apply_Links 시트 기반 바로가기신청 리스트 모듈 (비로그인/외부인 공개)
 import { callApi } from '../core/api.js';
 
 export const QUICK_APPLY_SHEET_NAME = 'Quick_Apply_Links';
@@ -51,20 +51,36 @@ export async function fetchQuickApplyLinks(state, forceReload = false) {
     };
   }
 
+  // 1) 비로그인 상태에서도 동작하는 공개 엔드포인트 우선 조회
   try {
-    const payload = { sheetName: QUICK_APPLY_SHEET_NAME };
-    if (state?.currentIdToken) payload.idToken = state.currentIdToken;
-    const res = await callApi('querySheet', payload);
-    const rows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res?.data) ? res.data : null);
-    if (res && res.ok !== false && Array.isArray(rows)) {
+    const pubRes = await callApi('getQuickApplyLinks', {});
+    const pubRows = Array.isArray(pubRes?.rows) ? pubRes.rows : (Array.isArray(pubRes?.data) ? pubRes.data : null);
+    if (pubRes && pubRes.ok !== false && Array.isArray(pubRows)) {
       state.hubCache = state.hubCache || {};
-      state.hubCache.quickApplyLinks = rows;
+      state.hubCache.quickApplyLinks = pubRows;
       return {
-        items: normalizeQuickApplyRows(rows),
+        items: normalizeQuickApplyRows(pubRows),
         loaded: true
       };
     }
   } catch (e) {}
+
+  // 2) 로그인 토큰이 있는 경우 querySheet fallback 시도
+  if (state?.currentIdToken) {
+    try {
+      const payload = { sheetName: QUICK_APPLY_SHEET_NAME, idToken: state.currentIdToken };
+      const res = await callApi('querySheet', payload);
+      const rows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res?.data) ? res.data : null);
+      if (res && res.ok !== false && Array.isArray(rows)) {
+        state.hubCache = state.hubCache || {};
+        state.hubCache.quickApplyLinks = rows;
+        return {
+          items: normalizeQuickApplyRows(rows),
+          loaded: true
+        };
+      }
+    } catch (e) {}
+  }
 
   return {
     items: [],
@@ -112,7 +128,7 @@ export async function openQuickApplyListModal(state, showToast) {
   const { items, loaded } = await fetchQuickApplyLinks(state, true);
   if (subEl) {
     subEl.textContent = loaded
-      ? `${QUICK_APPLY_SHEET_NAME} 시트 연동 · 현재 전체 공개`
+      ? `${QUICK_APPLY_SHEET_NAME} 시트 연동 · 외부인/비로그인 공개`
       : `${QUICK_APPLY_SHEET_NAME} 시트 데이터를 불러오지 못했습니다.`;
   }
 
