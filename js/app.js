@@ -73,6 +73,8 @@ import {
   loadHub
 } from './modules/PortalShellModule.js';
 
+import { openQuickApplyListModal } from './modules/QuickApplyListModule.js';
+
 configureBgmPlayer({ showToast });
 bindInstallPromptListener();
 bindSessionActivityAutoExtend();
@@ -106,6 +108,7 @@ Object.assign(window, {
     if (state.currentTab === 'my') renderMyTab();
   }, showToast),
   refreshScheduleInMyTab: () => refreshScheduleInMyTab(state, renderMyTab, showToast),
+  openQuickApplyListModal: () => openQuickApplyListModal(state, showToast),
   toggleBgmPlayback,
   toggleBgmRepeatMode,
   playNextBgmTrack,
