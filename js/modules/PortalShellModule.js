@@ -427,17 +427,28 @@ export async function loadHub() {
   const cached = readCachedHub();
   if (cached) {
     state.hubCache = {
+      ...(state.hubCache || {}),
       ...cached,
       churchCalendarId: cached.churchCalendarId || DASAN_CALENDAR_ID,
       churchCalendarEmbedUrl: cached.churchCalendarEmbedUrl || DASAN_CALENDAR_EMBED_URL
     };
     smoothVerticalSlider.setItems(state.hubCache.galleries);
+    if (state.currentTab === 'my' && myTabSubMode === 'hub3') {
+      renderMyTab();
+    }
   }
+
   const r = await fetchPublicHubData();
+  const prevNotices = state.hubCache?.siteNotices || state.hubCache?.siteContents;
+  const nextData = r.data || {};
   state.hubCache = {
-    ...(r.data || {}),
-    churchCalendarId: r.data?.churchCalendarId || DASAN_CALENDAR_ID,
-    churchCalendarEmbedUrl: r.data?.churchCalendarEmbedUrl || DASAN_CALENDAR_EMBED_URL
+    ...(state.hubCache || {}),
+    ...nextData,
+    siteNotices: Array.isArray(nextData.siteNotices) && nextData.siteNotices.length
+      ? nextData.siteNotices
+      : (Array.isArray(prevNotices) ? prevNotices : nextData.siteNotices),
+    churchCalendarId: nextData.churchCalendarId || DASAN_CALENDAR_ID,
+    churchCalendarEmbedUrl: nextData.churchCalendarEmbedUrl || DASAN_CALENDAR_EMBED_URL
   };
   if (r.status === 'live') writeCachedHub(state.hubCache);
   if (dot) {

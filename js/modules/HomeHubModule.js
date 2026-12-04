@@ -1,4 +1,3 @@
-// HomeHubModule.js - Hub 3-Items View & Re-exports (split build)
 import { ROLE_LEVEL } from '../core/config.js';
 import { callApi } from '../core/api.js';
 import {

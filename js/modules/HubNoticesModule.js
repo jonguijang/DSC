@@ -1,5 +1,26 @@
-// HubNoticesModule.js - Notices Filtering & Modal Helpers (split build)
 import { callApi } from '../core/api.js';
+
+const NOTICE_CACHE_STORAGE_KEY = 'dsc_public_site_notices_v1';
+
+function readCachedNoticesFromStorage() {
+  try {
+    const raw = localStorage.getItem(NOTICE_CACHE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.rows) ? parsed.rows : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeCachedNoticesToStorage(rows) {
+  try {
+    localStorage.setItem(NOTICE_CACHE_STORAGE_KEY, JSON.stringify({
+      savedAt: Date.now(),
+      rows: Array.isArray(rows) ? rows : []
+    }));
+  } catch (e) {}
+}
 
 export function escapeHtmlText(str) {
   return String(str || '')
@@ -98,13 +119,14 @@ function normalizeSiteNoticeRow(r) {
 }
 
 function extractSiteContentsRows(hubCache) {
-  if (!hubCache || typeof hubCache !== 'object') return [];
-  if (Array.isArray(hubCache.siteContents)) return hubCache.siteContents;
-  if (Array.isArray(hubCache.Site_Contents)) return hubCache.Site_Contents;
-  if (Array.isArray(hubCache.siteNotices)) return hubCache.siteNotices;
-  if (Array.isArray(hubCache.notices)) return hubCache.notices;
-  if (Array.isArray(hubCache.announcements)) return hubCache.announcements;
-  return [];
+  if (hubCache && typeof hubCache === 'object') {
+    if (Array.isArray(hubCache.siteContents) && hubCache.siteContents.length) return hubCache.siteContents;
+    if (Array.isArray(hubCache.Site_Contents) && hubCache.Site_Contents.length) return hubCache.Site_Contents;
+    if (Array.isArray(hubCache.siteNotices) && hubCache.siteNotices.length) return hubCache.siteNotices;
+    if (Array.isArray(hubCache.notices) && hubCache.notices.length) return hubCache.notices;
+    if (Array.isArray(hubCache.announcements) && hubCache.announcements.length) return hubCache.announcements;
+  }
+  return readCachedNoticesFromStorage();
 }
 
 function compareContentKeyAsc(a, b) {
@@ -139,6 +161,7 @@ export async function refreshSiteContentsNotices(state) {
       : (Array.isArray(pubRes?.siteNotices) ? pubRes.siteNotices : null);
     if (pubRes && pubRes.ok !== false && Array.isArray(pubRows)) {
       safeState.hubCache.siteNotices = pubRows;
+      writeCachedNoticesToStorage(pubRows);
       return true;
     }
   } catch (e) {}
@@ -147,6 +170,7 @@ export async function refreshSiteContentsNotices(state) {
     const hubRes = await callApi('getPublicHubData', {});
     if (hubRes && hubRes.ok !== false && Array.isArray(hubRes.siteNotices)) {
       safeState.hubCache.siteNotices = hubRes.siteNotices;
+      writeCachedNoticesToStorage(hubRes.siteNotices);
       return true;
     }
   } catch (e) {}
@@ -160,6 +184,7 @@ export async function refreshSiteContentsNotices(state) {
       });
       if (res && res.ok && Array.isArray(res.rows)) {
         safeState.hubCache.siteContents = res.rows;
+        writeCachedNoticesToStorage(res.rows);
         return true;
       }
     } catch (e) {}
@@ -282,10 +307,8 @@ export function renderNoticesPreviewSection(containerEl, state, onSelectNotice =
     });
   };
 
-  // 1) 이미 캐시에 있는 데이터로 즉시 1차 렌더링
   paint();
 
-  // 2) 캐시에 공지 데이터가 없으면 조회 후 2차 렌더링
   const hasCached = extractSiteContentsRows(state?.hubCache).length > 0;
   if (!hasCached) {
     refreshSiteContentsNotices(state).then(updated => {
