@@ -244,3 +244,52 @@ export async function openNoticesModal(state, initialNoticeId = '') {
 
   renderModalContent();
 }
+
+export function renderNoticesPreviewSection(containerEl, state, onSelectNotice = null) {
+  if (!containerEl) return;
+
+  const paint = () => {
+    const notices = getNoticesPreviewList(state?.hubCache);
+    window.__dscActiveNotices = notices;
+
+    if (!notices.length) {
+      containerEl.innerHTML = `
+        <div class="py-3 text-center text-xs text-gray-500 dark:text-slate-400">
+          현재 노출 중인 공지사항이 없습니다.
+        </div>`;
+      return;
+    }
+
+    containerEl.innerHTML = `
+      <div class="space-y-1.5">
+        ${notices.map(n => `
+          <button type="button" data-notice-id="${escapeHtmlAttr(n.id)}"
+            class="dsc-hub-notice-item w-full px-3 py-2.5 rounded-xl border border-gray-200/80 dark:border-slate-700/80 bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800/70 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-left transition">
+            <span class="font-bold text-xs text-navy dark:text-white truncate">${escapeHtmlAttr(n.title)}</span>
+            <span class="text-[11px] text-gray-500 dark:text-slate-400 shrink-0">${escapeHtmlAttr(n.meta)}</span>
+          </button>`).join('')}
+      </div>`;
+
+    containerEl.querySelectorAll('.dsc-hub-notice-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const noticeId = btn.getAttribute('data-notice-id') || '';
+        if (typeof onSelectNotice === 'function') {
+          onSelectNotice(noticeId);
+        } else {
+          openNoticesModal(state, noticeId);
+        }
+      });
+    });
+  };
+
+  // 1) 이미 캐시에 있는 데이터로 즉시 1차 렌더링
+  paint();
+
+  // 2) 캐시에 공지 데이터가 없으면 조회 후 2차 렌더링
+  const hasCached = extractSiteContentsRows(state?.hubCache).length > 0;
+  if (!hasCached) {
+    refreshSiteContentsNotices(state).then(updated => {
+      if (updated) paint();
+    });
+  }
+}

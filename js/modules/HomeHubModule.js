@@ -7,6 +7,7 @@ import {
   parseNoticeDateRange,
   isNoticeActiveToday,
   getNoticesPreviewList,
+  refreshSiteContentsNotices,
   openNoticesModal
 } from './HubNoticesModule.js';
 import {
@@ -41,6 +42,7 @@ export {
   parseNoticeDateRange,
   isNoticeActiveToday,
   getNoticesPreviewList,
+  refreshSiteContentsNotices,
   getDasanCalendarEmbedUrl,
   getDasanCalendarOpenUrl,
   getDasanCalendarEventsList,
@@ -52,40 +54,39 @@ export {
 };
 
 export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
+  state.hubCache = state.hubCache || {};
+  await refreshSiteContentsNotices(state);
+
   if (state.currentIdToken) {
     try {
-      const [calRes, siteRes, dutyRes] = await Promise.allSettled([
+      const [calRes, dutyRes] = await Promise.allSettled([
         callApi('getCalendarEvents', { days: 14, calendarId: DASAN_CALENDAR_ID }),
-        callApi('querySheet', { sheetName: 'Site_Contents' }),
         callApi('querySheet', { sheetName: 'Weekly_Duties' })
       ]);
-      state.hubCache = state.hubCache || {};
       if (calRes.status === 'fulfilled' && calRes.value?.ok && Array.isArray(calRes.value.events)) {
         state.hubCache.events = calRes.value.events;
-      }
-      if (siteRes.status === 'fulfilled' && siteRes.value?.ok && Array.isArray(siteRes.value.rows)) {
-        state.hubCache.siteContents = siteRes.value.rows;
       }
       if (dutyRes.status === 'fulfilled' && dutyRes.value?.ok && Array.isArray(dutyRes.value.rows)) {
         state.hubCache.weeklyDutyRows = dutyRes.value.rows;
       }
     } catch (e) {}
   }
-  renderMyTab();
+
+  renderMyTab?.();
   if (showToast) showToast('📅 다산교회캘린더 및 공지·담당표를 갱신했습니다.');
 }
 
-export function renderHubThreeItemsView(el, state) {
-  const notices = getNoticesPreviewList(state.hubCache).slice(0, 3);
-  const calendarEvents = getDasanCalendarEventsList(state.hubCache).slice(0, 4);
-  const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
-  const dutyData = getWeeklySabbathDutyList(state.hubCache);
-  const canManageDuty = (ROLE_LEVEL[state.currentRole] || 1) >= 3;
+function renderHubThreeItemsMarkup(state) {
+  const notices = getNoticesPreviewList(state?.hubCache).slice(0, 3);
+  const calendarEvents = getDasanCalendarEventsList(state?.hubCache).slice(0, 4);
+  const embedUrl = getDasanCalendarEmbedUrl(state?.hubCache, 'MONTH');
+  const dutyData = getWeeklySabbathDutyList(state?.hubCache);
+  const canManageDuty = (ROLE_LEVEL[state?.currentRole] || 1) >= 3;
 
   window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId || '';
   window.__dscHubCalendarViewMode = window.__dscHubCalendarViewMode || 'list';
 
-  el.innerHTML = `
+  return `
     <div class="space-y-2">
       <div class="bg-white dark:bg-slate-900 rounded-xl px-3 py-1.5 shadow-sm border border-gray-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
@@ -107,7 +108,7 @@ export function renderHubThreeItemsView(el, state) {
         </div>
 
         <div class="space-y-1">
-          ${notices.map(n => {
+          ${notices.length ? notices.map(n => {
             const isOpen = window.__dscHubExpandedNoticeId === n.id;
             const bodyText = escapeHtmlText(n.body);
 
@@ -140,7 +141,10 @@ export function renderHubThreeItemsView(el, state) {
                 <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(n.title)}</span>
                 <span class="text-[10px] text-gray-400 shrink-0">${escapeHtmlAttr(n.meta)}</span>
               </button>`;
-          }).join('')}
+          }).join('')
+          : `<div class="px-2.5 py-2 rounded-lg bg-skyBg/40 dark:bg-slate-800/50 text-[11px] text-gray-500 dark:text-slate-400 text-center">
+              현재 노출 중인 공지사항이 없습니다.
+            </div>`}
         </div>
       </div>
 
@@ -203,4 +207,28 @@ export function renderHubThreeItemsView(el, state) {
         </div>
       </div>
     </div>`;
+}
+
+export function renderHubThreeItemsView(el, state) {
+  if (!el) return;
+  el.innerHTML = renderHubThreeItemsMarkup(state);
+
+  const cache = state?.hubCache;
+  const hasNoticeRows = Boolean(
+    cache && (
+      Array.isArray(cache.siteContents) ||
+      Array.isArray(cache.Site_Contents) ||
+      Array.isArray(cache.siteNotices) ||
+      Array.isArray(cache.notices) ||
+      Array.isArray(cache.announcements)
+    )
+  );
+
+  if (!hasNoticeRows) {
+    refreshSiteContentsNotices(state).then(updated => {
+      if (updated && el.isConnected) {
+        el.innerHTML = renderHubThreeItemsMarkup(state);
+      }
+    });
+  }
 }
