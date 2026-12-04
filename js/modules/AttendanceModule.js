@@ -2,6 +2,7 @@ import { ROLE_LEVEL } from '../core/config.js';
 import { state, sanitizeMemberName, getViewMode, renderWorshipOptionsHtml } from '../core/state.js';
 import { callApi } from '../core/api.js';
 import { BaseModule } from '../core/BaseModule.js';
+import { loadSmallGroupList, renderSmallGroupSelectHtml } from './SmallGroupSelectModule.js';
 
 function getTodayYmdLocal() {
   const now = new Date();
@@ -78,15 +79,6 @@ export function getAttendanceAccessPolicy(targetState = state) {
     canViewAllGroups: true, // 향후 Lv.4+ 또는 특정 역할로 제한 시 lv >= 4 로 변경
     allowedGroups: [] // 비어 있으면 전체 반 허용
   };
-}
-
-export function extractSmallGroupOptions(records = []) {
-  const set = new Set();
-  (records || []).forEach(r => {
-    const g = String(r.groupNo || '').trim();
-    if (g && g !== '-') set.add(g);
-  });
-  return Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
 }
 
 export function computeAttendanceStats(records) {
@@ -341,7 +333,16 @@ function renderCheckFormHtml() {
 
 function renderSearchFilterHtml(records = []) {
   const { from, to } = getCurrentMonthRange();
-  const groupOptions = extractSmallGroupOptions(records);
+  const extraGroups = (records || []).map(r => r.groupNo);
+  const groupSelectHtml = renderSmallGroupSelectHtml({
+    id: 'att-search-group',
+    includeAllOption: true,
+    allLabel: '전체 반',
+    extraGroups,
+    onchange: 'filterAttendanceRecords()',
+    className: 'w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs'
+  });
+
   return `
     <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-2">
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
@@ -357,11 +358,7 @@ function renderSearchFilterHtml(records = []) {
         </div>
         <div class="sm:col-span-2">
           <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">소그룹반</label>
-          <select id="att-search-group" onchange="filterAttendanceRecords()"
-            class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
-            <option value="">전체 반</option>
-            ${groupOptions.map(g => `<option value="${g}">${g}</option>`).join('')}
-          </select>
+          ${groupSelectHtml}
         </div>
         <div class="sm:col-span-2">
           <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">예배구분</label>
@@ -408,6 +405,7 @@ export class AttendanceCheckModule extends BaseModule {
   }
 
   async fetchData() {
+    await loadSmallGroupList();
     return { ready: true };
   }
 
@@ -433,6 +431,7 @@ export class AttendanceInquiryModule extends BaseModule {
   }
 
   async fetchData() {
+    await loadSmallGroupList();
     return fetchAttendanceLogRows();
   }
 
@@ -486,6 +485,7 @@ export class AttendanceModule extends BaseModule {
   }
 
   async fetchData() {
+    await loadSmallGroupList();
     return fetchAttendanceLogRows();
   }
 
