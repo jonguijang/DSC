@@ -446,7 +446,7 @@ export class AttendanceInquiryModule extends BaseModule {
       <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2 px-1">
           <div class="text-[11px] text-gray-500 dark:text-slate-400">
-            소그룹반(`소속반`) 기준 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
+            소그룹반('소속반') 기준 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
           </div>
           <button type="button" onclick="openServiceById('PGM_WOR_ATT')"
             class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
