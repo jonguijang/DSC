@@ -11,7 +11,6 @@ function getTodayYmdLocal() {
   return `${y}-${m}-${d}`;
 }
 
-// 출석 날짜 정규화(yyyy-mm-dd), yyyy-mm-dd(요일), 현재월 기간 및 요일별 음영 헬퍼
 export function getCurrentMonthRange() {
   const today = getTodayYmdLocal();
   const [y, m] = today.split('-');
@@ -52,23 +51,43 @@ export function getAttendanceRowShadeClass(rawDate) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
   if (!match) return '';
   const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getDay();
-  if (day === 2) {
-    // 화요일: 연한 노란색 음영
-    return 'bg-yellow-50/90 dark:bg-yellow-950/30';
-  }
-  if (day === 5) {
-    // 금요일: 연한 회색 음영
-    return 'bg-gray-100/90 dark:bg-slate-800/75';
-  }
-  if (day === 6) {
-    // 토요일: 연한 황금색 음영
-    return 'bg-[#f6ecc9]/60 dark:bg-amber-900/25';
-  }
+  if (day === 2) return 'bg-yellow-50/90 dark:bg-yellow-950/30';
+  if (day === 5) return 'bg-gray-100/90 dark:bg-slate-800/75';
+  if (day === 6) return 'bg-[#f6ecc9]/60 dark:bg-amber-900/25';
   return '';
 }
 
 window._attendanceAllRecords = [];
 window._attendanceIsLive = false;
+
+/**
+ * 향후 출석현황조회 권한 정책 훅 (전환기 기본: 전체 반 열람 허용)
+ * 추후 역할/소속반 제한 적용 시 이 함수만 조정하면 됩니다.
+ */
+export function getAttendanceAccessPolicy(targetState = state) {
+  const lv = ROLE_LEVEL[targetState?.currentRole] || 1;
+  const userGroup = String(
+    targetState?.currentUserProfile?.groupName ||
+    targetState?.currentUserProfile?.소속반 ||
+    ''
+  ).trim();
+
+  return {
+    roleLevel: lv,
+    userGroup,
+    canViewAllGroups: true, // 향후 Lv.4+ 또는 특정 역할로 제한 시 lv >= 4 로 변경
+    allowedGroups: [] // 비어 있으면 전체 반 허용
+  };
+}
+
+export function extractSmallGroupOptions(records = []) {
+  const set = new Set();
+  (records || []).forEach(r => {
+    const g = String(r.groupNo || '').trim();
+    if (g && g !== '-') set.add(g);
+  });
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
+}
 
 export function computeAttendanceStats(records) {
   const list = records || [];
@@ -79,13 +98,29 @@ export function computeAttendanceStats(records) {
   return { total, satCount, tueCount, friCount };
 }
 
-export function applyAttendanceFilterValues(records, fromVal = '', toVal = '', serviceVal = '', nameVal = '') {
+export function applyAttendanceFilterValues(
+  records,
+  fromVal = '',
+  toVal = '',
+  serviceVal = '',
+  nameVal = '',
+  groupVal = ''
+) {
   const cleanName = String(nameVal || '').trim().toLowerCase();
+  const cleanGroup = String(groupVal || '').trim();
+  const policy = getAttendanceAccessPolicy(state);
+
   return (records || []).filter(r => {
     const ymd = normalizeDateYMD(r.date);
+    const groupNo = String(r.groupNo || '').trim();
+
+    if (!policy.canViewAllGroups && Array.isArray(policy.allowedGroups) && policy.allowedGroups.length) {
+      if (!policy.allowedGroups.includes(groupNo)) return false;
+    }
     if (fromVal && ymd && ymd < fromVal) return false;
     if (toVal && ymd && ymd > toVal) return false;
     if (serviceVal && !String(r.service || '').includes(serviceVal)) return false;
+    if (cleanGroup && groupNo !== cleanGroup) return false;
     if (cleanName && !String(r.member || '').toLowerCase().includes(cleanName)) return false;
     return true;
   });
@@ -168,6 +203,7 @@ export function filterAttendanceRecords() {
   const fromVal = (document.getElementById('att-search-from')?.value || '').trim();
   const toVal = (document.getElementById('att-search-to')?.value || '').trim();
   const serviceVal = (document.getElementById('att-search-service')?.value || '').trim();
+  const groupVal = (document.getElementById('att-search-group')?.value || '').trim();
   const nameVal = (document.getElementById('att-search-name')?.value || '').trim();
 
   const filtered = applyAttendanceFilterValues(
@@ -175,7 +211,8 @@ export function filterAttendanceRecords() {
     fromVal,
     toVal,
     serviceVal,
-    nameVal
+    nameVal,
+    groupVal
   );
 
   const stats = computeAttendanceStats(filtered);
@@ -190,15 +227,253 @@ export function resetAttendanceSearch() {
   const fromEl = document.getElementById('att-search-from');
   const toEl = document.getElementById('att-search-to');
   const srvEl = document.getElementById('att-search-service');
+  const grpEl = document.getElementById('att-search-group');
   const nameEl = document.getElementById('att-search-name');
   if (fromEl) fromEl.value = from;
   if (toEl) toEl.value = to;
   if (srvEl) srvEl.value = '';
+  if (grpEl) grpEl.value = '';
   if (nameEl) nameEl.value = '';
   filterAttendanceRecords();
 }
 
-// 출석현황(화/금/안) 모듈 — 모바일 출석체크, 예배구분 필터 및 실시간 DB 연동
+async function fetchAttendanceLogRows() {
+  const sampleRecords = [
+    { date: '2026-11-21', service: '안식일예배', member: '성도A', groupNo: '온유반', status: '출석' },
+    { date: '2026-11-21', service: '안식일예배', member: '성도B', groupNo: '겸손반', status: '출석' },
+    { date: '2026-11-24', service: '화요예배', member: '성도C', groupNo: '믿음반', status: '출석' },
+    { date: '2026-11-20', service: '금요저녁예배', member: '성도D', groupNo: '진리반', status: '온라인출석' }
+  ];
+  if (!state.currentIdToken) {
+    window._attendanceAllRecords = sampleRecords;
+    window._attendanceIsLive = false;
+    return { records: sampleRecords, isLive: false };
+  }
+  try {
+    const res = await callApi('querySheet', { sheetName: 'Attendance_Log' });
+    if (res && res.ok && Array.isArray(res.rows) && res.rows.length) {
+      const mapped = res.rows.map(r => ({
+        recordId: r['Record_ID'] || r['recordId'] || '-',
+        date: r['예배일자'] || r['일자'] || r['출석일'] || r['date'] || '-',
+        service: r['예배구분(화/금/안)'] || r['예배구분'] || r['service'] || '안식일예배',
+        userId: r['User_ID'] || r['userId'] || '-',
+        member: sanitizeMemberName(r['성명'] || r['이름'] || r['member'] || '성도'),
+        groupNo: String(r['소속반'] || r['소그룹반'] || r['반'] || r['groupNo'] || '-').trim() || '-',
+        status: r['출석상태'] || r['status'] || '출석',
+        enteredBy: r['입력자'] || r['enteredBy'] || '-'
+      }));
+      window._attendanceAllRecords = mapped;
+      window._attendanceIsLive = true;
+      return { records: mapped, isLive: true };
+    }
+  } catch (err) {
+    console.error('Attendance log fetch error:', err);
+  }
+  window._attendanceAllRecords = sampleRecords;
+  window._attendanceIsLive = false;
+  return { records: sampleRecords, isLive: false };
+}
+
+function renderCheckFormHtml() {
+  const todayStr = getTodayYmdLocal();
+  const canProxyRegister = ROLE_LEVEL[state.currentRole] >= 3;
+  const selfName = sanitizeMemberName((state.currentUserProfile && state.currentUserProfile.name) || '성도');
+  return `
+    <form onsubmit="handleAttendanceSubmit(event)" class="p-4 rounded-xl bg-skyBg/70 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-bold text-navy dark:text-gold text-xs">✅ 화요·금요·안식일 모바일 출석체크</span>
+        <span class="text-[11px] text-gray-500 dark:text-slate-400">
+          ${canProxyRegister ? '직원+ 권한: 성명 기준 소속반 자동매칭·대리 출석 지원' : '성명 기준 소속반 자동매칭 (Attendance_Log 연동)'}
+        </span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+        <div class="sm:col-span-4">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1 whitespace-nowrap">예배일자</label>
+          <input id="att-date-input" type="date" name="예배일자" value="${todayStr}" required
+            onchange="syncWorshipTypeByDate(this.value)"
+            class="w-full h-[34px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
+        </div>
+        <div class="sm:col-span-5">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1 whitespace-nowrap truncate" title="예배구분 (요일 자동선택 · 특별집회 가능)">예배구분 (요일 자동·특별집회)</label>
+          <select id="att-service-select" name="예배구분(화/금/안)" required
+            class="w-full h-[34px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
+            ${renderWorshipOptionsHtml(todayStr)}
+          </select>
+        </div>
+        <div class="sm:col-span-3">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1 whitespace-nowrap">참석형태</label>
+          <select name="출석상태" class="w-full h-[34px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
+            <option value="출석">현장 출석</option>
+            <option value="온라인출석">온라인 출석</option>
+          </select>
+        </div>
+      </div>
+      ${canProxyRegister ? `
+        <div class="p-3 rounded-lg bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-amber-900 dark:text-gold mb-1">
+              👵 대리 등록 대상 성명 (입력 시 소속반 자동매칭)
+            </label>
+            <input id="att-proxy-name" type="text" name="대상성명" placeholder="비워두면 본인(${selfName})으로 등록"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-amber-900 dark:text-gold mb-1">
+              대리 대상 User_ID (선택)
+            </label>
+            <input type="text" name="대상User_ID" placeholder="미입력 시 공란 처리 (입력자 기록 유지)"
+              class="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs" />
+          </div>
+        </div>
+      ` : ''}
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button type="submit" class="bg-navy dark:bg-gold text-white dark:text-navyDark font-bold text-xs px-4 py-2 rounded-lg hover:opacity-90 transition">
+          출석 체크 등록하기
+        </button>
+        <button type="button" onclick="openServiceById('PGM_ATTENDANCE_INQUIRY')"
+          class="px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold text-navy dark:text-gold hover:bg-skyBg/70 dark:hover:bg-slate-800 transition">
+          📊 소그룹별 출석현황조회 →
+        </button>
+      </div>
+    </form>
+  `;
+}
+
+function renderSearchFilterHtml(records = []) {
+  const { from, to } = getCurrentMonthRange();
+  const groupOptions = extractSmallGroupOptions(records);
+  return `
+    <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-2">
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+        <div class="sm:col-span-4">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">기간 (From ~ To)</label>
+          <div class="flex items-center gap-1">
+            <input id="att-search-from" type="date" value="${from}" aria-label="시작일"
+              class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
+            <span class="text-gray-400 text-xs">~</span>
+            <input id="att-search-to" type="date" value="${to}" aria-label="종료일"
+              class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
+          </div>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">소그룹반</label>
+          <select id="att-search-group" onchange="filterAttendanceRecords()"
+            class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
+            <option value="">전체 반</option>
+            ${groupOptions.map(g => `<option value="${g}">${g}</option>`).join('')}
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">예배구분</label>
+          <select id="att-search-service" onchange="filterAttendanceRecords()"
+            class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
+            <option value="">전체 예배</option>
+            <option value="안식일예배">안식일예배</option>
+            <option value="화요예배">화요예배</option>
+            <option value="금요저녁예배">금요저녁예배</option>
+            <option value="특별집회">특별집회</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">성명</label>
+          <input id="att-search-name" type="text" placeholder="성명 입력"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();filterAttendanceRecords();}"
+            class="w-full h-[32px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
+        </div>
+        <div class="sm:col-span-2 flex gap-1">
+          <button type="button" onclick="filterAttendanceRecords()"
+            class="flex-1 h-[32px] bg-navy dark:bg-gold text-white dark:text-navyDark font-bold text-xs px-2.5 rounded-lg hover:opacity-90 transition whitespace-nowrap">
+            🔍 검색
+          </button>
+          <button type="button" onclick="resetAttendanceSearch()" title="현재월 1일~오늘로 초기화"
+            class="h-[32px] bg-white dark:bg-slate-900 text-gray-600 dark:text-slate-300 border border-gray-300 dark:border-slate-600 font-semibold text-[11px] px-2 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 transition whitespace-nowrap">
+            초기화
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// 1) 출석등록 전용 모듈
+export class AttendanceCheckModule extends BaseModule {
+  constructor(opts = {}) {
+    super({
+      menuId: opts.menuId || 'PGM_WOR_ATT',
+      title: opts.title || '출석체크 등록 (화/금/안)',
+      minRole: opts.minRole || 2,
+      viewMode: opts.viewMode || getViewMode(),
+      container: opts.container || null
+    });
+  }
+
+  async fetchData() {
+    return { ready: true };
+  }
+
+  renderDesktop() {
+    return `<div class="space-y-3">${renderCheckFormHtml()}</div>`;
+  }
+
+  renderMobile() {
+    return `<div class="space-y-3">${renderCheckFormHtml()}</div>`;
+  }
+}
+
+// 2) 소그룹반별 출석현황조회 전용 모듈
+export class AttendanceInquiryModule extends BaseModule {
+  constructor(opts = {}) {
+    super({
+      menuId: opts.menuId || 'PGM_ATTENDANCE_INQUIRY',
+      title: opts.title || '출석현황조회 (소그룹반별)',
+      minRole: opts.minRole || 2,
+      viewMode: opts.viewMode || getViewMode(),
+      container: opts.container || null
+    });
+  }
+
+  async fetchData() {
+    return fetchAttendanceLogRows();
+  }
+
+  renderInquiryMarkup(data, isMobile) {
+    const { from, to } = getCurrentMonthRange();
+    const filteredRecords = applyAttendanceFilterValues(data.records || [], from, to, '', '', '');
+    const stats = computeAttendanceStats(filteredRecords);
+    const policy = getAttendanceAccessPolicy(state);
+
+    return `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div class="text-[11px] text-gray-500 dark:text-slate-400">
+            소그룹반(`소속반`) 기준 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
+          </div>
+          <button type="button" onclick="openServiceById('PGM_WOR_ATT')"
+            class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
+            + 출석체크 등록하기
+          </button>
+        </div>
+        <div id="att-summary-container">
+          ${renderAttendanceSummaryHtml(stats)}
+        </div>
+        ${renderSearchFilterHtml(data.records || [])}
+        <div id="att-records-container">
+          ${renderAttendanceRecordsListHtml(filteredRecords, isMobile)}
+        </div>
+      </div>
+    `;
+  }
+
+  renderDesktop(data) {
+    return this.renderInquiryMarkup(data, false);
+  }
+
+  renderMobile(data) {
+    return this.renderInquiryMarkup(data, true);
+  }
+}
+
+// 3) 기존 통합 모듈 (하위 호환 유지)
 export class AttendanceModule extends BaseModule {
   constructor(opts = {}) {
     super({
@@ -211,155 +486,16 @@ export class AttendanceModule extends BaseModule {
   }
 
   async fetchData() {
-    const sampleRecords = [
-      { date: '2026-11-21', service: '안식일예배', member: '성도A', groupNo: '1반', status: '출석' },
-      { date: '2026-11-21', service: '안식일예배', member: '성도B', groupNo: '2반', status: '출석' },
-      { date: '2026-11-24', service: '화요예배', member: '성도C', groupNo: '3반', status: '출석' },
-      { date: '2026-11-20', service: '금요저녁예배', member: '성도D', groupNo: '4반', status: '온라인' }
-    ];
-    if (!state.currentIdToken) {
-      window._attendanceAllRecords = sampleRecords;
-      window._attendanceIsLive = false;
-      return { records: sampleRecords, isLive: false };
-    }
-    try {
-      const res = await callApi('querySheet', { sheetName: 'Attendance_Log' });
-      if (res && res.ok && Array.isArray(res.rows) && res.rows.length) {
-        const mapped = res.rows.map(r => ({
-          recordId: r['Record_ID'] || r['recordId'] || '-',
-          date: r['예배일자'] || r['일자'] || r['출석일'] || r['date'] || '-',
-          service: r['예배구분(화/금/안)'] || r['예배구분'] || r['service'] || '안식일예배',
-          userId: r['User_ID'] || r['userId'] || '-',
-          member: sanitizeMemberName(r['성명'] || r['이름'] || r['member'] || '성도'),
-          groupNo: r['소속반'] || r['소그룹반'] || r['반'] || r['groupNo'] || '-',
-          status: r['출석상태'] || r['status'] || '출석',
-          enteredBy: r['입력자'] || r['enteredBy'] || '-'
-        }));
-        window._attendanceAllRecords = mapped;
-        window._attendanceIsLive = true;
-        return { records: mapped, isLive: true };
-      }
-    } catch (err) {
-      console.error('AttendanceModule fetchData error:', err);
-    }
-    window._attendanceAllRecords = sampleRecords;
-    window._attendanceIsLive = false;
-    return { records: sampleRecords, isLive: false };
-  }
-
-  renderCheckFormHtml() {
-    const todayStr = getTodayYmdLocal();
-    const canProxyRegister = ROLE_LEVEL[state.currentRole] >= 3;
-    const selfName = sanitizeMemberName((state.currentUserProfile && state.currentUserProfile.name) || '성도');
-    return `
-      <form onsubmit="handleAttendanceSubmit(event)" class="p-4 rounded-xl bg-skyBg/70 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="font-bold text-navy dark:text-gold text-xs">✅ 화요·금요·안식일 모바일 출석체크</span>
-          <span class="text-[11px] text-gray-500 dark:text-slate-400">
-            ${canProxyRegister ? '직원+ 권한: 성명 기준 소속반 자동매칭·대리 출석 지원' : '성명 기준 소속반 자동매칭 (Attendance_Log 연동)'}
-          </span>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-          <div class="sm:col-span-4">
-            <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1 whitespace-nowrap">예배일자</label>
-            <input id="att-date-input" type="date" name="예배일자" value="${todayStr}" required
-              onchange="syncWorshipTypeByDate(this.value)"
-              class="w-full h-[34px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
-          </div>
-          <div class="sm:col-span-5">
-            <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1 whitespace-nowrap truncate" title="예배구분 (요일 자동선택 · 특별집회 가능)">예배구분 (요일 자동·특별집회)</label>
-            <select id="att-service-select" name="예배구분(화/금/안)" required
-              class="w-full h-[34px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
-              ${renderWorshipOptionsHtml(todayStr)}
-            </select>
-          </div>
-          <div class="sm:col-span-3">
-            <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1 whitespace-nowrap">참석형태</label>
-            <select name="출석상태" class="w-full h-[34px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
-              <option value="출석">현장 출석</option>
-              <option value="온라인">온라인 참여</option>
-            </select>
-          </div>
-        </div>
-        ${canProxyRegister ? `
-          <div class="p-3 rounded-lg bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div>
-              <label class="block text-[11px] font-bold text-amber-900 dark:text-gold mb-1">
-                👵 대리 등록 대상 성명 (입력 시 소속반 자동매칭)
-              </label>
-              <input id="att-proxy-name" type="text" name="대상성명" placeholder="비워두면 본인(${selfName})으로 등록"
-                class="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs" />
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-amber-900 dark:text-gold mb-1">
-                대리 대상 User_ID (선택)
-              </label>
-              <input type="text" name="대상User_ID" placeholder="미입력 시 공란 처리 (입력자 기록 유지)"
-                class="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs" />
-            </div>
-          </div>
-        ` : ''}
-        <button type="submit" class="bg-navy dark:bg-gold text-white dark:text-navyDark font-bold text-xs px-4 py-2 rounded-lg hover:opacity-90 transition">
-          출석 체크 등록하기
-        </button>
-      </form>
-    `;
-  }
-
-  renderSearchFilterHtml() {
-    const { from, to } = getCurrentMonthRange();
-    return `
-      <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-2">
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-          <div class="sm:col-span-5">
-            <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">기간 (From ~ To)</label>
-            <div class="flex items-center gap-1">
-              <input id="att-search-from" type="date" value="${from}" aria-label="시작일"
-                class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
-              <span class="text-gray-400 text-xs">~</span>
-              <input id="att-search-to" type="date" value="${to}" aria-label="종료일"
-                class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
-            </div>
-          </div>
-          <div class="sm:col-span-3">
-            <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">예배구분</label>
-            <select id="att-search-service"
-              class="w-full h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs">
-              <option value="">전체 예배</option>
-              <option value="안식일예배">안식일예배</option>
-              <option value="화요예배">화요예배</option>
-              <option value="금요저녁예배">금요저녁예배</option>
-              <option value="특별집회">특별집회</option>
-            </select>
-          </div>
-          <div class="sm:col-span-2">
-            <label class="block text-[11px] font-semibold text-gray-600 dark:text-slate-300 mb-1">성명</label>
-            <input id="att-search-name" type="text" placeholder="성명 입력"
-              onkeydown="if(event.key==='Enter'){event.preventDefault();filterAttendanceRecords();}"
-              class="w-full h-[32px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
-          </div>
-          <div class="sm:col-span-2 flex gap-1">
-            <button type="button" onclick="filterAttendanceRecords()"
-              class="flex-1 h-[32px] bg-navy dark:bg-gold text-white dark:text-navyDark font-bold text-xs px-2.5 rounded-lg hover:opacity-90 transition whitespace-nowrap">
-              🔍 검색
-            </button>
-            <button type="button" onclick="resetAttendanceSearch()" title="현재월 1일~오늘로 초기화"
-              class="h-[32px] bg-white dark:bg-slate-900 text-gray-600 dark:text-slate-300 border border-gray-300 dark:border-slate-600 font-semibold text-[11px] px-2 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 transition whitespace-nowrap">
-              초기화
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
+    return fetchAttendanceLogRows();
   }
 
   renderDesktop(data) {
     const { from, to } = getCurrentMonthRange();
-    const filteredRecords = applyAttendanceFilterValues(data.records || [], from, to, '', '');
+    const filteredRecords = applyAttendanceFilterValues(data.records || [], from, to, '', '', '');
     const stats = computeAttendanceStats(filteredRecords);
     return `
       <div class="space-y-4">
-        ${this.renderCheckFormHtml()}
+        ${renderCheckFormHtml()}
         <div id="att-summary-container">
           ${renderAttendanceSummaryHtml(stats)}
         </div>
@@ -373,7 +509,7 @@ export class AttendanceModule extends BaseModule {
               <span>· ${data.isLive ? '실시간 DB 연동' : '안내 샘플'}</span>
             </div>
           </div>
-          ${this.renderSearchFilterHtml()}
+          ${renderSearchFilterHtml(data.records || [])}
         </div>
         <div id="att-records-container">
           ${renderAttendanceRecordsListHtml(filteredRecords, false)}
@@ -384,11 +520,11 @@ export class AttendanceModule extends BaseModule {
 
   renderMobile(data) {
     const { from, to } = getCurrentMonthRange();
-    const filteredRecords = applyAttendanceFilterValues(data.records || [], from, to, '', '');
+    const filteredRecords = applyAttendanceFilterValues(data.records || [], from, to, '', '', '');
     const stats = computeAttendanceStats(filteredRecords);
     return `
       <div class="space-y-3">
-        ${this.renderCheckFormHtml()}
+        ${renderCheckFormHtml()}
         <div id="att-summary-container">
           ${renderAttendanceSummaryHtml(stats)}
         </div>
@@ -397,7 +533,7 @@ export class AttendanceModule extends BaseModule {
             <h4 class="font-bold text-xs text-navy dark:text-white">📊 최근 예배별 출석 기록 (화·금·안)</h4>
             <span class="text-[11px] text-gray-500 dark:text-slate-400">${data.isLive ? '실시간 연동' : '샘플'}</span>
           </div>
-          ${this.renderSearchFilterHtml()}
+          ${renderSearchFilterHtml(data.records || [])}
         </div>
         <div id="att-records-container">
           ${renderAttendanceRecordsListHtml(filteredRecords, true)}

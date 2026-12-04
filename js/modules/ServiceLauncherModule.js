@@ -1,7 +1,7 @@
 import { ROLE_DEFS, ROLE_LEVEL, getRoleNameByLevel } from '../core/config.js';
 import { state, getViewMode, getDefaultWorshipByDate } from '../core/state.js';
 import { callApi, resolveGroupByMemberName } from '../core/api.js';
-import { validateAttendanceDateAndService } from './AttendanceModule.js';
+import { validateAttendanceDateAndService, AttendanceCheckModule,  AttendanceInquiryModule } from './AttendanceModule.js';
 import { WeeklyDutyModule } from './WeeklyDutyModule.js';
 import { DarakbangModule } from './DarakbangModule.js';
 import { OfferingsModule } from './OfferingsModule.js';
