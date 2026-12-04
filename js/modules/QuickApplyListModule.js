@@ -3,54 +3,6 @@ import { callApi } from '../core/api.js';
 
 export const QUICK_APPLY_SHEET_NAME = 'Quick_Apply_Links';
 
-export const DEFAULT_QUICK_APPLY_LINKS = [
-  {
-    Link_ID: 'QAL_DONATION',
-    항목명: '전자신청_기부금영수증',
-    간략설명: '기부금영수증 발급 신청',
-    외부링크URL: '',
-    허용권한: '전체',
-    사용여부: 'Y',
-    정렬순서: 10
-  },
-  {
-    Link_ID: 'QAL_MONTHLY_OFFERING',
-    항목명: '전자신청_월정헌금서약서',
-    간략설명: '월정헌금 서약 신청',
-    외부링크URL: '',
-    허용권한: '전체',
-    사용여부: 'Y',
-    정렬순서: 20
-  },
-  {
-    Link_ID: 'QAL_SUGGESTION',
-    항목명: '전자신청_제안함',
-    간략설명: '교회 제안 및 건의 제출',
-    외부링크URL: '',
-    허용권한: '전체',
-    사용여부: 'Y',
-    정렬순서: 30
-  },
-  {
-    Link_ID: 'QAL_BOOK',
-    항목명: '전자신청_서적(교과/지남)',
-    간략설명: '교과 및 지남 서적 신청',
-    외부링크URL: '',
-    허용권한: '전체',
-    사용여부: 'Y',
-    정렬순서: 40
-  },
-  {
-    Link_ID: 'QAL_VOUCHER',
-    항목명: '전자결재_지불결의서',
-    간략설명: '지불결의서 작성 및 결재',
-    외부링크URL: '',
-    허용권한: '전체',
-    사용여부: 'Y',
-    정렬순서: 50
-  }
-];
-
 function escapeText(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -68,7 +20,7 @@ function isActiveFlag(val) {
 }
 
 export function normalizeQuickApplyRows(rows) {
-  const source = Array.isArray(rows) && rows.length ? rows : DEFAULT_QUICK_APPLY_LINKS;
+  const source = Array.isArray(rows) ? rows : [];
 
   return source
     .filter(r => r && typeof r === 'object')
@@ -77,12 +29,13 @@ export function normalizeQuickApplyRows(rows) {
       const rawUrl = String(r['외부링크URL'] ?? '').trim();
       const safeUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
       const rawName = String(r['항목명'] ?? r['메뉴명'] ?? '').trim();
+      const rawId = String(r['Link_ID'] ?? '').trim();
       return {
-        id: String(r['Link_ID'] ?? `QAL_${idx + 1}`).trim(),
+        id: rawId || `ROW_${idx + 1}`,
         name: rawName,
         desc: String(r['간략설명'] ?? '').trim(),
         url: safeUrl,
-        role: String(r['허용권한'] ?? '전체').trim(),
+        role: String(r['허용권한'] ?? '').trim(),
         order: Number(r['정렬순서'] ?? (idx + 1) * 10)
       };
     })
@@ -91,22 +44,32 @@ export function normalizeQuickApplyRows(rows) {
 }
 
 export async function fetchQuickApplyLinks(state, forceReload = false) {
-  if (!forceReload && Array.isArray(state?.hubCache?.quickApplyLinks) && state.hubCache.quickApplyLinks.length) {
-    return normalizeQuickApplyRows(state.hubCache.quickApplyLinks);
+  if (!forceReload && Array.isArray(state?.hubCache?.quickApplyLinks)) {
+    return {
+      items: normalizeQuickApplyRows(state.hubCache.quickApplyLinks),
+      loaded: true
+    };
   }
 
-  if (state?.currentIdToken) {
-    try {
-      const res = await callApi('querySheet', { sheetName: QUICK_APPLY_SHEET_NAME });
-      if (res && res.ok && Array.isArray(res.rows) && res.rows.length) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.quickApplyLinks = res.rows;
-        return normalizeQuickApplyRows(res.rows);
-      }
-    } catch (e) {}
-  }
+  try {
+    const payload = { sheetName: QUICK_APPLY_SHEET_NAME };
+    if (state?.currentIdToken) payload.idToken = state.currentIdToken;
+    const res = await callApi('querySheet', payload);
+    const rows = Array.isArray(res?.rows) ? res.rows : (Array.isArray(res?.data) ? res.data : null);
+    if (res && res.ok !== false && Array.isArray(rows)) {
+      state.hubCache = state.hubCache || {};
+      state.hubCache.quickApplyLinks = rows;
+      return {
+        items: normalizeQuickApplyRows(rows),
+        loaded: true
+      };
+    }
+  } catch (e) {}
 
-  return normalizeQuickApplyRows(DEFAULT_QUICK_APPLY_LINKS);
+  return {
+    items: [],
+    loaded: false
+  };
 }
 
 export function handleQuickApplyClick(item, showToast) {
@@ -115,7 +78,18 @@ export function handleQuickApplyClick(item, showToast) {
     window.open(item.url, '_blank', 'noopener,noreferrer');
     return;
   }
-  showToast?.(`'${item.name}' 링크가 아직 등록되지 않았습니다. (${QUICK_APPLY_SHEET_NAME} 시트 확인)`);
+  showToast?.(`'${item.name}' 외부링크URL이 비어 있습니다. (${QUICK_APPLY_SHEET_NAME} 시트 확인)`);
+}
+
+function positionModalUpper(modal) {
+  if (!modal) return;
+  modal.classList.remove('items-end', 'sm:items-center');
+  modal.classList.add('items-start', 'pt-6', 'sm:pt-10', 'px-3', 'sm:px-4');
+  const dialog = modal.firstElementChild;
+  if (dialog) {
+    dialog.classList.remove('rounded-t-2xl');
+    dialog.classList.add('rounded-2xl');
+  }
 }
 
 export async function openQuickApplyListModal(state, showToast) {
@@ -123,17 +97,29 @@ export async function openQuickApplyListModal(state, showToast) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
+  positionModalUpper(modal);
+
   const iconEl = document.getElementById('modal-icon');
   const titleEl = document.getElementById('modal-title');
   const subEl = document.getElementById('modal-subtitle');
   if (iconEl) iconEl.textContent = '🔗';
   if (titleEl) titleEl.textContent = '바로가기 메뉴 관리';
-  if (subEl) subEl.textContent = `${QUICK_APPLY_SHEET_NAME} 시트 연동 · 현재 전체 공개`;
+  if (subEl) subEl.textContent = `${QUICK_APPLY_SHEET_NAME} 시트 조회 중...`;
 
   body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500 dark:text-slate-400">바로가기 메뉴 목록을 불러오는 중...</div>`;
   modal.classList.remove('hidden');
 
-  const items = await fetchQuickApplyLinks(state, true);
+  const { items, loaded } = await fetchQuickApplyLinks(state, true);
+  if (subEl) {
+    subEl.textContent = loaded
+      ? `${QUICK_APPLY_SHEET_NAME} 시트 연동 · 현재 전체 공개`
+      : `${QUICK_APPLY_SHEET_NAME} 시트 데이터를 불러오지 못했습니다.`;
+  }
+
+  if (!items.length) {
+    body.innerHTML = `<div class="py-6 text-center text-xs text-gray-500 dark:text-slate-400">표시할 항목이 없습니다. ${escapeText(QUICK_APPLY_SHEET_NAME)} 시트를 확인해 주세요.</div>`;
+    return;
+  }
 
   body.innerHTML = `
     <div class="divide-y divide-gray-200 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
