@@ -27,6 +27,12 @@ import {
 } from './ServiceLauncherModule.js';
 import { hideVideoStageIfOpen } from './BgmPlayerModule.js';
 
+import { renderPortalMenusGrid } from './PortalMenusViewModule.js';
+
+export async function renderAllBusinessMenu(forceReload = false) {
+  await renderPortalMenusGrid(state, { forceReload });
+}
+
 const QUICK_FAV_KEY = 'dsc_quick_favorites_v1';
 const HUB_CACHE_KEY = 'dsc_public_hub_cache_v1';
 const HUB_CACHE_TTL_MS = 10 * 60 * 1000;
