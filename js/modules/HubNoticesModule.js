@@ -101,6 +101,7 @@ function extractSiteContentsRows(hubCache) {
   if (!hubCache || typeof hubCache !== 'object') return [];
   if (Array.isArray(hubCache.siteContents)) return hubCache.siteContents;
   if (Array.isArray(hubCache.Site_Contents)) return hubCache.Site_Contents;
+  if (Array.isArray(hubCache.siteNotices)) return hubCache.siteNotices;
   if (Array.isArray(hubCache.notices)) return hubCache.notices;
   if (Array.isArray(hubCache.announcements)) return hubCache.announcements;
   return [];
@@ -123,42 +124,47 @@ export function getNoticesPreviewList(hubCache) {
     if (item) list.push(item);
   });
 
-  if (siteRows.length > 0) {
-    return list.sort(compareContentKeyAsc);
-  }
-
-  return [
-    {
-      id: 'notice-fallback-1',
-      contentKey: 'notice-fallback-1',
-      title: '[안내] 2026년 공지제목',
-      body: '공지사항 내용을 작성해 주시면 됩니다.',
-      linkUrl: '',
-      period: '12월 05일(안) 10:00 본당',
-      meta: '12/05'
-    },
-    {
-      id: 'notice-fallback-2',
-      contentKey: 'notice-fallback-2',
-      title: '[안내] 2027년 공지제목',
-      body: '공지사항 내용을 작성해 주시면 됩니다.',
-      linkUrl: '',
-      period: '12월 06일(일) 14:30 1층',
-      meta: '12/06'
-    }
-  ];
+  return list.sort(compareContentKeyAsc);
 }
 
 export async function refreshSiteContentsNotices(state) {
-  if (!state || !state.currentIdToken) return false;
+  const safeState = state || {};
+  safeState.hubCache = safeState.hubCache || {};
+
+  // 1) 비로그인 상태에서도 공개 API로 공지사항 우선 조회
   try {
-    const res = await callApi('querySheet', { sheetName: 'Site_Contents' });
-    if (res && res.ok && Array.isArray(res.rows)) {
-      state.hubCache = state.hubCache || {};
-      state.hubCache.siteContents = res.rows;
+    const pubRes = await callApi('getPublicNotices', {});
+    const pubRows = Array.isArray(pubRes?.rows)
+      ? pubRes.rows
+      : (Array.isArray(pubRes?.siteNotices) ? pubRes.siteNotices : null);
+    if (pubRes && pubRes.ok !== false && Array.isArray(pubRows)) {
+      safeState.hubCache.siteNotices = pubRows;
       return true;
     }
   } catch (e) {}
+
+  try {
+    const hubRes = await callApi('getPublicHubData', {});
+    if (hubRes && hubRes.ok !== false && Array.isArray(hubRes.siteNotices)) {
+      safeState.hubCache.siteNotices = hubRes.siteNotices;
+      return true;
+    }
+  } catch (e) {}
+
+  // 2) 로그인 토큰이 있는 경우 querySheet로 Site_Contents 조회
+  if (safeState.currentIdToken) {
+    try {
+      const res = await callApi('querySheet', {
+        sheetName: 'Site_Contents',
+        idToken: safeState.currentIdToken
+      });
+      if (res && res.ok && Array.isArray(res.rows)) {
+        safeState.hubCache.siteContents = res.rows;
+        return true;
+      }
+    } catch (e) {}
+  }
+
   return false;
 }
 
@@ -173,7 +179,7 @@ export async function openNoticesModal(state, initialNoticeId = '') {
 
   await refreshSiteContentsNotices(state);
 
-  const notices = getNoticesPreviewList(state.hubCache);
+  const notices = getNoticesPreviewList(state?.hubCache);
   window.__dscActiveNotices = notices;
   window.__dscModalNoticeDetailId = initialNoticeId || '';
 
