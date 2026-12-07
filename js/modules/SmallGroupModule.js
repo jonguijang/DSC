@@ -1,6 +1,7 @@
 import { CONFIG } from '../core/config.js';
 import { state, getSmallGroupNames } from '../core/state.js';
 import { callApi } from '../core/api.js';
+import { loadSmallGroupList, getSmallGroupListSync } from './SmallGroupSelectModule.js';
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -26,15 +27,22 @@ export class SmallGroupModule {
     this.sheetName = 'SmallGroup_Reports';
     this.viewMode = options.viewMode || 'PC_DETAIL';
     this.selectedGroup = '전체';
-    const masterGroups = (state.hubCache && Array.isArray(state.hubCache.smallGroups) && state.hubCache.smallGroups.length)
-      ? state.hubCache.smallGroups.filter(g => g.active !== false)
-      : (CONFIG.DEFAULT_SMALL_GROUPS || []).filter(g => g.active !== false);
-    this.groupMeta = masterGroups;
-    this.groups = ['전체', ...this.groupMeta.map(g => g.name)];
+    this.syncGroupMeta();
     this.reports = [];
   }
 
+  syncGroupMeta() {
+    const masterGroups = getSmallGroupListSync([]);
+    this.groupMeta = Array.isArray(masterGroups) && masterGroups.length
+      ? masterGroups
+      : (CONFIG.DEFAULT_SMALL_GROUPS || []).filter(g => g.active !== false);
+    this.groups = ['전체', ...this.groupMeta.map(g => g.name)];
+  }
+
   async loadReports() {
+    await loadSmallGroupList(true);
+    this.syncGroupMeta();
+
     if (!state.currentIdToken) {
       this.reports = [];
       return;
@@ -63,9 +71,13 @@ export class SmallGroupModule {
   }
 
   buildMarkup() {
+    this.syncGroupMeta();
     const roleLv = Number((CONFIG.ROLE_LEVEL && CONFIG.ROLE_LEVEL[state.currentRole]) || 1);
     const canWrite = Boolean(state.currentIdToken) && roleLv >= 2;
     const filtered = this.getFilteredReports();
+    const groupNamesLabel = this.groupMeta.length
+      ? this.groupMeta.map(g => g.name).join(', ')
+      : getSmallGroupNames().join(', ');
 
     const tabsHtml = this.groups.map(g => {
       const active = this.selectedGroup === g;
@@ -118,7 +130,7 @@ export class SmallGroupModule {
         <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-700">
           <div>
             <h3 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">안식일학교 9개반 교과·소그룹 보고서</h3>
-            <p class="text-xs text-slate-500">반명 기준(${escapeHtml(getSmallGroupNames().join(', '))}) 교과 토의 및 중보기도를 공유합니다.</p>
+            <p class="text-xs text-slate-500">반명 기준(${escapeHtml(groupNamesLabel)}) 교과 토의 및 중보기도를 공유합니다.</p>
           </div>
           ${canWrite ? `
             <button type="button" id="btn-toggle-sg-form"
@@ -133,7 +145,10 @@ export class SmallGroupModule {
             <div>
               <label class="block text-xs font-semibold mb-1">소속반 선택 *</label>
               <select name="group_name" required class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs sm:text-sm">
-                ${this.groupMeta.map(g => `<option value="${escapeHtml(g.name)}">${escapeHtml(g.name)}${g.location ? ` (${escapeHtml(g.location)})` : ''}</option>`).join('')}
+                ${this.groupMeta.map(g => {
+                  const loc = g.place || g.location || '';
+                  return `<option value="${escapeHtml(g.name)}">${escapeHtml(g.name)}${loc ? ` (${escapeHtml(loc)})` : ''}</option>`;
+                }).join('')}
               </select>
             </div>
             <div>

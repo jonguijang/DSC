@@ -6,15 +6,15 @@ export const SMALL_GROUP_SHEET_NAME = 'SmallGroup_Master';
 export const SMALL_GROUP_CACHE_KEY = 'dsc_small_groups_v1';
 
 export const DEFAULT_SMALL_GROUP_ITEMS = [
-  { code: 'GRP-01', name: '겸손반', leader: '', place: '본당', active: true },
-  { code: 'GRP-02', name: '사랑반', leader: '', place: '본당', active: true },
-  { code: 'GRP-03', name: '온유반', leader: '', place: '교육관', active: true },
-  { code: 'GRP-04', name: '믿음반', leader: '', place: '교육관', active: true },
-  { code: 'GRP-05', name: '소망반', leader: '', place: '교육관', active: true },
-  { code: 'GRP-06', name: '기쁨반', leader: '', place: '소그룹실', active: true },
-  { code: 'GRP-07', name: '평화반', leader: '', place: '소그룹실', active: true },
-  { code: 'GRP-08', name: '은혜반', leader: '', place: '소그룹실', active: true },
-  { code: 'GRP-09', name: '진리반', leader: '', place: '소그룹실', active: true }
+  { code: 'GRP-01', name: '겸손반', leader: '김영서', subLeaders: [], place: '1층', active: true },
+  { code: 'GRP-02', name: '사랑반', leader: '이금복', subLeaders: [], place: '2층본당', active: true },
+  { code: 'GRP-03', name: '순종반', leader: '박찬수', subLeaders: [], place: '4층', active: true },
+  { code: 'GRP-04', name: '믿음반', leader: '사광균', subLeaders: [], place: '3층', active: true },
+  { code: 'GRP-05', name: '소망반', leader: '서현정', subLeaders: [], place: '3층', active: true },
+  { code: 'GRP-06', name: '기쁨반', leader: '장재인', subLeaders: [], place: '2층본당', active: true },
+  { code: 'GRP-07', name: '충성반', leader: '정영선', subLeaders: [], place: '4층', active: true },
+  { code: 'GRP-08', name: '은혜반', leader: '서현미', subLeaders: ['유상필', '장종의'], place: '4층', active: true },
+  { code: 'GRP-09', name: '헌신반', leader: '전용수', subLeaders: [], place: '4층', active: true }
 ];
 
 let memorySmallGroupItems = [...DEFAULT_SMALL_GROUP_ITEMS];
@@ -46,11 +46,22 @@ function normalizeSmallGroupRows(rows) {
       const name = String(r['반명'] || r['소속반'] || r['소그룹반'] || r.name || '').trim();
       if (!name || seen.has(name)) return;
       seen.add(name);
+
+      const leader = String(
+        r['리더'] || r['반장'] || r.leader || ''
+      ).trim();
+      const sub1 = String(r['부리더1'] || '').trim();
+      const sub2 = String(r['부리더2'] || '').trim();
+      const subLeaders = Array.isArray(r.subLeaders)
+        ? r.subLeaders.map(s => String(s || '').trim()).filter(Boolean)
+        : [sub1, sub2].filter(Boolean);
+
       result.push({
         code: String(r['반코드'] || r.code || `GRP-${String(idx + 1).padStart(2, '0')}`).trim(),
         name,
-        leader: String(r['반장'] || r.leader || '').trim(),
-        place: String(r['모임장소'] || r.place || '').trim(),
+        leader,
+        subLeaders,
+        place: String(r['모임장소'] || r['장소'] || r.place || '').trim(),
         active: true
       });
     });
@@ -134,6 +145,7 @@ export function getSmallGroupListSync(extraGroups = []) {
         code: `EXTRA-${idx + 1}`,
         name,
         leader: '',
+        subLeaders: [],
         place: '',
         active: true
       });

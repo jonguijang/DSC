@@ -115,15 +115,23 @@ window._sgWeeklyState = window._sgWeeklyState || {
 function findLeaderForGroup(groupName, groupItems = [], usersRows = []) {
   const cleanGroup = normalizeGroupName(groupName);
   const matchedGroup = (groupItems || []).find(g => normalizeGroupName(g.name) === cleanGroup);
+
+  // 1순위: SmallGroup_Master의 '리더' 컬럼
   if (matchedGroup && String(matchedGroup.leader || '').trim()) {
     return String(matchedGroup.leader).trim();
   }
 
+  // 2순위: SmallGroup_Master의 '부리더1/2' 중 첫 번째
+  if (matchedGroup && Array.isArray(matchedGroup.subLeaders) && matchedGroup.subLeaders.length > 0) {
+    return String(matchedGroup.subLeaders[0]).trim();
+  }
+
+  // 3순위: Users_Master에서 해당 반의 리더/반장 검색
   const leaderCandidate = (usersRows || []).find(u => {
     const uGroup = normalizeGroupName(u['소속반(1~9반)'] || u['소속반'] || u['소그룹반'] || u.groupName || '');
     if (uGroup !== cleanGroup) return false;
     const roleText = `${u['직분'] || ''} ${u['세부역할태그'] || ''} ${u['권한등급'] || ''}`;
-    return /반장|리더|부리더|LEADER/i.test(roleText);
+    return /반장|리더|LEADER/i.test(roleText);
   });
 
   if (leaderCandidate) {
@@ -284,7 +292,7 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
 }
 
 async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
-  const groups = await loadSmallGroupList();
+  const groups = await loadSmallGroupList(true);
   const profileGroup = normalizeGroupName(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
   const selectedGroup = normalizeGroupName(groupName) || window._sgWeeklyState.groupName || profileGroup || '소망반';
   const selectedDate = snapToSabbathYMD(dateStr || window._sgWeeklyState.dateStr || getTodayYmdLocal());

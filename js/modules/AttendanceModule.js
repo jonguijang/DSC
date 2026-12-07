@@ -147,6 +147,9 @@ export async function loadUsersGroupLookup() {
 }
 
 function resolveSyncedGroupName(rawUserId, rawMemberName, fallbackGroupNo, lookup = window._usersGroupLookup) {
+  const recordedGroup = normalizeGroupName(fallbackGroupNo);
+  if (recordedGroup) return recordedGroup;
+
   const idKey = String(rawUserId || '').trim().toLowerCase();
   const idPrefix = idKey.includes('@') ? idKey.split('@')[0].trim() : idKey;
   const nameKey = sanitizeMemberName(rawMemberName || '').trim();
@@ -155,8 +158,7 @@ function resolveSyncedGroupName(rawUserId, rawMemberName, fallbackGroupNo, looku
   if (idPrefix && lookup?.byId?.[idPrefix]) return lookup.byId[idPrefix];
   if (nameKey && nameKey !== '성도' && lookup?.byName?.[nameKey]) return lookup.byName[nameKey];
 
-  const fallback = normalizeGroupName(fallbackGroupNo);
-  return fallback || '미지정';
+  return '미지정';
 }
 
 /**
@@ -329,10 +331,10 @@ export function resetAttendanceSearch() {
 
 async function fetchAttendanceLogRows() {
   const sampleRecords = [
-    { date: '2026-11-21', service: '안식일예배', member: '성도A', groupNo: '온유반', status: '출석' },
+    { date: '2026-11-21', service: '안식일예배', member: '성도A', groupNo: '순종반', status: '출석' },
     { date: '2026-11-21', service: '안식일예배', member: '성도B', groupNo: '겸손반', status: '출석' },
     { date: '2026-11-24', service: '화요예배', member: '성도C', groupNo: '믿음반', status: '출석' },
-    { date: '2026-11-20', service: '금요저녁예배', member: '성도D', groupNo: '진리반', status: '온라인출석' }
+    { date: '2026-11-20', service: '금요저녁예배', member: '성도D', groupNo: '헌신반', status: '온라인출석' }
   ];
   if (!state.currentIdToken) {
     window._attendanceAllRecords = sampleRecords;
@@ -379,7 +381,7 @@ function renderCheckFormHtml() {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="font-bold text-navy dark:text-gold text-xs">✅ 화요·금요·안식일 모바일 출석체크</span>
         <span class="text-[11px] text-gray-500 dark:text-slate-400">
-          ${canProxyRegister ? '직원+ 권한: 사용자 출석 기록 및 대리 출석 지원' : '사용자 출석 기록 (소속반은 사용자관리 기준 동기화)'}
+          ${canProxyRegister ? '직원+ 권한: 사용자 출석 기록 및 대리 출석 지원' : '사용자 출석 기록 (소속반은 소그룹/사용자 기준 동기화)'}
         </span>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
@@ -509,7 +511,7 @@ export class AttendanceCheckModule extends BaseModule {
   }
 
   async fetchData() {
-    await Promise.all([loadSmallGroupList(), loadUsersGroupLookup()]);
+    await Promise.all([loadSmallGroupList(true), loadUsersGroupLookup()]);
     return { ready: true };
   }
 
@@ -535,7 +537,7 @@ export class AttendanceInquiryModule extends BaseModule {
   }
 
   async fetchData() {
-    await Promise.all([loadSmallGroupList(), loadUsersGroupLookup()]);
+    await Promise.all([loadSmallGroupList(true), loadUsersGroupLookup()]);
     return fetchAttendanceLogRows();
   }
 
@@ -549,7 +551,7 @@ export class AttendanceInquiryModule extends BaseModule {
       <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2 px-1">
           <div class="text-[11px] text-gray-500 dark:text-slate-400">
-            소그룹반(Users_Master 기준) 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
+            소그룹반(SmallGroup_Master 기준) 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
           </div>
           <button type="button" onclick="openServiceById('PGM_WOR_ATT')"
             class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
@@ -589,7 +591,7 @@ export class AttendanceModule extends BaseModule {
   }
 
   async fetchData() {
-    await Promise.all([loadSmallGroupList(), loadUsersGroupLookup()]);
+    await Promise.all([loadSmallGroupList(true), loadUsersGroupLookup()]);
     return fetchAttendanceLogRows();
   }
 

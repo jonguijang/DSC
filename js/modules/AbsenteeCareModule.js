@@ -90,7 +90,7 @@ function applyAbsenteeFilters(allRows, { groupFilter = '', careStatusFilter = 'A
 }
 
 async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter } = {}) {
-  await loadSmallGroupList();
+  await loadSmallGroupList(true);
 
   const userLv = ROLE_LEVEL[state?.currentRole] || 1;
   const profileGroup = normalizeGroupFilter(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
