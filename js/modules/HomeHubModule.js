@@ -76,7 +76,7 @@ export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
 }
 
 function renderHubThreeItemsMarkup(state) {
-  const notices = getNoticesPreviewList(state?.hubCache).slice(0, 3);
+  const notices = getNoticesPreviewList(state?.hubCache, 5);
   const calendarEvents = getDasanCalendarEventsList(state?.hubCache).slice(0, 4);
   const embedUrl = getDasanCalendarEmbedUrl(state?.hubCache, 'MONTH');
   const dutyData = getWeeklySabbathDutyList(state?.hubCache);
