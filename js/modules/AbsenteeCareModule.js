@@ -1,0 +1,436 @@
+// AbsenteeCareModule.js - 선교회장·리더 결석생 돌봄 관리 모듈
+import { ROLE_LEVEL } from '../core/config.js';
+import { state, sanitizeMemberName, getViewMode } from '../core/state.js';
+import { callApi } from '../core/api.js';
+import { BaseModule } from '../core/BaseModule.js';
+import { loadSmallGroupList, getSmallGroupListSync, renderSmallGroupSelectHtml } from './SmallGroupSelectModule.js';
+import { normalizeDateYMD, getQuarterAndWeekLabel, formatSabbathShortLabel } from './SmallGroupWeeklyAttendanceModule.js';
+
+const CARE_STATUS_OPTIONS = ['미확인', '연락완료', '방문예정', '완료'];
+const ABSENTEE_SHEET_NAME = 'Absentee_Care';
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function normalizeGroupFilter(val) {
+  const s = String(val || '').trim();
+  if (!s || s === 'ALL' || s === '전체' || s === '전체반') return '';
+  return s;
+}
+
+function normalizeCareStatus(rawStatus) {
+  const s = String(rawStatus || '').trim();
+  if (CARE_STATUS_OPTIONS.includes(s)) return s;
+  return '미확인';
+}
+
+window._absenteeCareState = window._absenteeCareState || {
+  groupFilter: '',
+  careStatusFilter: 'ALL',
+  weekFilter: '',
+  rows: [],
+  filteredRows: [],
+  isLive: false
+};
+
+function mapAbsenteeRows(rawRows = []) {
+  const list = Array.isArray(rawRows) ? rawRows : [];
+  return list
+    .filter(r => r && typeof r === 'object')
+    .map((r, idx) => {
+      const ymd = normalizeDateYMD(r['예배일자'] || r['일자'] || r.date || '');
+      const weekLabel = String(r['기수주차'] || '').trim() || (ymd ? getQuarterAndWeekLabel(ymd) : '');
+      const groupName = String(r['소속반'] || r['소그룹반'] || r.groupName || '').trim() || '-';
+      const member = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || '-';
+      const userId = String(r['User_ID'] || r['userId'] || '').trim();
+      const reason = String(r['결석사유'] || r['사유'] || r.reason || '').trim();
+      const careStatus = normalizeCareStatus(r['돌봄상태'] || r['처리상태'] || r.careStatus || '미확인');
+      const recorder = sanitizeMemberName(r['입력자'] || r.recorder || '').trim();
+      const note = String(r['비고'] || r['돌봄메모'] || r['메모'] || r.note || '').trim();
+      const absentId = String(r['Absent_ID'] || r['absentId'] || r['Record_ID'] || `ABS-ROW-${idx + 1}`).trim();
+
+      return {
+        idx,
+        absentId,
+        rowNumber: Number(r._rowNumber || 0) || null,
+        dateStr: ymd,
+        dateLabel: ymd ? formatSabbathShortLabel(ymd) : '-',
+        weekLabel,
+        groupName,
+        userId,
+        member,
+        reason,
+        careStatus,
+        recorder,
+        note
+      };
+    });
+}
+
+function applyAbsenteeFilters(allRows, { groupFilter = '', careStatusFilter = 'ALL', weekFilter = '' } = {}) {
+  const cleanGroup = normalizeGroupFilter(groupFilter);
+  const cleanStatus = String(careStatusFilter || 'ALL').trim();
+  const cleanWeek = String(weekFilter || '').trim().toLowerCase();
+
+  return (Array.isArray(allRows) ? allRows : []).filter(row => {
+    if (cleanGroup && row.groupName !== cleanGroup) return false;
+    if (cleanStatus && cleanStatus !== 'ALL' && row.careStatus !== cleanStatus) return false;
+    if (cleanWeek) {
+      const hay = `${row.weekLabel} ${row.dateStr} ${row.dateLabel}`.toLowerCase();
+      if (!hay.includes(cleanWeek)) return false;
+    }
+    return true;
+  });
+}
+
+async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter } = {}) {
+  await loadSmallGroupList();
+
+  const userLv = ROLE_LEVEL[state?.currentRole] || 1;
+  const profileGroup = normalizeGroupFilter(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
+  const defaultGroup = userLv >= 3 ? '' : profileGroup;
+
+  const nextGroupFilter = groupFilter !== undefined
+    ? normalizeGroupFilter(groupFilter)
+    : (window._absenteeCareState.groupFilter !== undefined ? window._absenteeCareState.groupFilter : defaultGroup);
+  const nextStatusFilter = careStatusFilter !== undefined
+    ? String(careStatusFilter || 'ALL')
+    : (window._absenteeCareState.careStatusFilter || 'ALL');
+  const nextWeekFilter = weekFilter !== undefined
+    ? String(weekFilter || '')
+    : (window._absenteeCareState.weekFilter || '');
+
+  const sampleRows = [
+    {
+      Absent_ID: 'ABS-179665100',
+      '예배일자': '2026-12-12',
+      '기수주차': '4기11주차',
+      '소속반': '은혜반',
+      User_ID: 'jju',
+      '성명': '장종의',
+      '결석사유': '지방출장중',
+      '돌봄상태': '미확인',
+      '입력자': '장종의',
+      '비고': ''
+    }
+  ];
+
+  if (!state?.currentIdToken) {
+    const mapped = mapAbsenteeRows(window._absenteeCareState.rawRows?.length ? window._absenteeCareState.rawRows : sampleRows);
+    const filtered = applyAbsenteeFilters(mapped, {
+      groupFilter: nextGroupFilter,
+      careStatusFilter: nextStatusFilter,
+      weekFilter: nextWeekFilter
+    });
+    const nextState = {
+      groupFilter: nextGroupFilter,
+      careStatusFilter: nextStatusFilter,
+      weekFilter: nextWeekFilter,
+      rawRows: window._absenteeCareState.rawRows?.length ? window._absenteeCareState.rawRows : sampleRows,
+      rows: mapped,
+      filteredRows: filtered,
+      isLive: false
+    };
+    window._absenteeCareState = nextState;
+    return nextState;
+  }
+
+  let rawRows = window._absenteeCareState.rawRows || [];
+  let isLive = false;
+
+  try {
+    const res = await callApi('querySheet', { sheetName: ABSENTEE_SHEET_NAME });
+    if (res && res.ok && Array.isArray(res.rows)) {
+      rawRows = res.rows;
+      isLive = true;
+    }
+  } catch (err) {
+    console.warn('[AbsenteeCareModule] Absentee_Care 조회 폴백:', err);
+  }
+
+  const mapped = mapAbsenteeRows(rawRows);
+  const filtered = applyAbsenteeFilters(mapped, {
+    groupFilter: nextGroupFilter,
+    careStatusFilter: nextStatusFilter,
+    weekFilter: nextWeekFilter
+  });
+
+  const nextState = {
+    groupFilter: nextGroupFilter,
+    careStatusFilter: nextStatusFilter,
+    weekFilter: nextWeekFilter,
+    rawRows,
+    rows: mapped,
+    filteredRows: filtered,
+    isLive
+  };
+  window._absenteeCareState = nextState;
+  return nextState;
+}
+
+function getCareBadgeClass(status) {
+  if (status === '완료') return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300';
+  if (status === '연락완료') return 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300';
+  if (status === '방문예정') return 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-gold';
+  return 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300';
+}
+
+export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) {
+    return `
+      <div class="p-6 text-center text-xs text-gray-500 dark:text-slate-400 border border-dashed border-gray-300 dark:border-slate-700 rounded-xl">
+        조건에 맞는 결석생 내역이 없습니다.
+      </div>
+    `;
+  }
+
+  const renderStatusSelect = (row, idx) => `
+    <select data-abs-index="${idx}" name="care_status_${idx}"
+      class="abs-care-status w-full h-[28px] px-1.5 rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-semibold">
+      ${CARE_STATUS_OPTIONS.map(opt =>
+        `<option value="${escapeHtml(opt)}" ${row.careStatus === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+      ).join('')}
+    </select>
+  `;
+
+  const renderNoteInput = (row, idx) => `
+    <input data-abs-index="${idx}" name="care_note_${idx}" type="text"
+      value="${escapeHtml(row.note || '')}"
+      placeholder="연락·방문 메모"
+      class="abs-care-note w-full h-[28px] px-2 rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
+  `;
+
+  if (isMobile) {
+    return `
+      <div class="space-y-1.5">
+        ${list.map((r, idx) => `
+          <div class="p-2.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-bold text-navy dark:text-white truncate">
+                <span class="text-gray-400 mr-1">${idx + 1}.</span>${escapeHtml(r.member)}
+                <span class="ml-1 text-[10px] font-semibold text-navy dark:text-gold">[${escapeHtml(r.groupName)}]</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${getCareBadgeClass(r.careStatus)}">
+                ${escapeHtml(r.careStatus)}
+              </span>
+            </div>
+            <div class="flex items-center justify-between text-[10px] text-gray-500 dark:text-slate-400">
+              <span>${escapeHtml(r.weekLabel || '-')} · ${escapeHtml(r.dateLabel)}</span>
+              <span>입력: ${escapeHtml(r.recorder || '-')}</span>
+            </div>
+            <div class="text-gray-700 dark:text-slate-200">
+              <span class="font-semibold text-gray-500 dark:text-slate-400">사유:</span> ${escapeHtml(r.reason || '(사유 미기재)')}
+            </div>
+            <div class="grid grid-cols-12 gap-1.5 pt-0.5">
+              <div class="col-span-4">${renderStatusSelect(r, idx)}</div>
+              <div class="col-span-8">${renderNoteInput(r, idx)}</div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
+      <table class="w-full text-xs border-collapse">
+        <thead>
+          <tr class="bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-navy dark:text-white">
+            <th class="p-2 text-center font-bold w-12 border-r border-gray-300/70 dark:border-slate-700">NO</th>
+            <th class="p-2 text-left font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">소그룹</th>
+            <th class="p-2 text-left font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">성명</th>
+            <th class="p-2 text-center font-bold w-28 border-r border-gray-300/70 dark:border-slate-700">기수주차</th>
+            <th class="p-2 text-left font-bold border-r border-gray-300/70 dark:border-slate-700">결석사유</th>
+            <th class="p-2 text-center font-bold w-28 border-r border-gray-300/70 dark:border-slate-700">돌봄상태</th>
+            <th class="p-2 text-left font-bold w-40">돌봄메모</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${list.map((r, idx) => `
+            <tr class="border-b border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <td class="p-1.5 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${idx + 1}</td>
+              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.groupName)}</td>
+              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
+              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.weekLabel || r.dateLabel)}</td>
+              <td class="p-1.5 border-r border-gray-200/70 dark:border-slate-800">${escapeHtml(r.reason || '-')}</td>
+              <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx)}</td>
+              <td class="p-1">${renderNoteInput(r, idx)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+export function renderAbsenteeCareViewHtml(data, isMobile = false) {
+  const groupFilter = normalizeGroupFilter(data?.groupFilter || '');
+  const careStatusFilter = String(data?.careStatusFilter || 'ALL');
+  const weekFilter = String(data?.weekFilter || '');
+  const filteredRows = Array.isArray(data?.filteredRows) ? data.filteredRows : [];
+  const extraGroups = getSmallGroupListSync([]).map(g => g.name);
+
+  const pendingCount = filteredRows.filter(r => r.careStatus === '미확인').length;
+  const doneCount = filteredRows.filter(r => r.careStatus === '완료').length;
+
+  const groupSelectHtml = renderSmallGroupSelectHtml({
+    id: 'abs-care-group-select',
+    selectedValue: groupFilter || 'ALL',
+    includeAllOption: true,
+    allLabel: '전체 소그룹',
+    extraGroups,
+    onchange: 'queryAbsenteeCareList()',
+    className: 'h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold'
+  });
+
+  return `
+    <div id="absentee-care-root" class="space-y-2">
+      <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex flex-wrap items-center gap-1">
+            ${groupSelectHtml}
+            <select id="abs-care-status-filter" onchange="queryAbsenteeCareList()"
+              class="h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-semibold">
+              <option value="ALL" ${careStatusFilter === 'ALL' ? 'selected' : ''}>전체 상태</option>
+              ${CARE_STATUS_OPTIONS.map(opt =>
+                `<option value="${escapeHtml(opt)}" ${careStatusFilter === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+              ).join('')}
+            </select>
+            <input id="abs-care-week-filter" type="text" value="${escapeHtml(weekFilter)}"
+              placeholder="주차·일자 (예: 4기11주차)"
+              onkeydown="if(event.key==='Enter'){event.preventDefault();queryAbsenteeCareList();}"
+              class="h-[28px] px-2 w-32 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
+          </div>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="queryAbsenteeCareList()"
+              class="h-[28px] px-2.5 rounded-md bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-[11px] font-bold text-navy dark:text-white transition">
+              조회
+            </button>
+            <button type="button" onclick="saveAbsenteeCareUpdates()"
+              class="h-[28px] px-2.5 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold transition">
+              저장
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
+        <span>선교회장·리더 결석생 돌봄 · ${data?.isLive ? '실시간 연동' : '샘플'}</span>
+        <span id="abs-care-summary-text" class="font-semibold">
+          총 ${filteredRows.length}명 (미확인 ${pendingCount} · 완료 ${doneCount})
+        </span>
+      </div>
+
+      <div id="abs-care-list-container">
+        ${renderAbsenteeCareListHtml(filteredRows, isMobile)}
+      </div>
+    </div>
+  `;
+}
+
+export async function queryAbsenteeCareList() {
+  const groupVal = document.getElementById('abs-care-group-select')?.value ?? window._absenteeCareState.groupFilter ?? '';
+  const statusVal = document.getElementById('abs-care-status-filter')?.value ?? window._absenteeCareState.careStatusFilter ?? 'ALL';
+  const weekVal = document.getElementById('abs-care-week-filter')?.value ?? window._absenteeCareState.weekFilter ?? '';
+
+  const container = document.getElementById('abs-care-list-container');
+  if (container) {
+    container.innerHTML = `<div class="py-5 text-center text-xs text-gray-500">⏳ 결석생 돌봄 목록을 불러오는 중...</div>`;
+  }
+
+  const nextState = await fetchAbsenteeCareData({
+    groupFilter: groupVal,
+    careStatusFilter: statusVal,
+    weekFilter: weekVal
+  });
+
+  const filtered = nextState.filteredRows || [];
+  const pendingCount = filtered.filter(r => r.careStatus === '미확인').length;
+  const doneCount = filtered.filter(r => r.careStatus === '완료').length;
+  const summaryEl = document.getElementById('abs-care-summary-text');
+  if (summaryEl) {
+    summaryEl.textContent = `총 ${filtered.length}명 (미확인 ${pendingCount} · 완료 ${doneCount})`;
+  }
+  if (container) {
+    container.innerHTML = renderAbsenteeCareListHtml(filtered, getViewMode() === 'MOBILE_COMPACT');
+  }
+}
+
+export async function saveAbsenteeCareUpdates() {
+  const currentFiltered = window._absenteeCareState?.filteredRows || [];
+  if (!currentFiltered.length) {
+    alert('저장할 결석생 내역이 없습니다.');
+    return;
+  }
+
+  const statusEls = Array.from(document.querySelectorAll('.abs-care-status'));
+  const noteEls = Array.from(document.querySelectorAll('.abs-care-note'));
+
+  const updatedItems = currentFiltered.map((row, idx) => ({
+    ...row,
+    careStatus: normalizeCareStatus(statusEls[idx]?.value || row.careStatus),
+    note: String(noteEls[idx]?.value ?? row.note ?? '').trim()
+  }));
+
+  if (!state?.currentIdToken) {
+    const byId = new Map(updatedItems.map(item => [item.absentId, item]));
+    window._absenteeCareState.rows = (window._absenteeCareState.rows || []).map(r => byId.get(r.absentId) || r);
+    window._absenteeCareState.filteredRows = updatedItems;
+    alert(`✅ [시연] 결석생 ${updatedItems.length}건의 돌봄 상태가 반영되었습니다.`);
+    await queryAbsenteeCareList();
+    return;
+  }
+
+  let savedCount = 0;
+  for (const item of updatedItems) {
+    const res = await callApi('updateRow', {
+      sheetName: ABSENTEE_SHEET_NAME,
+      keyField: 'Absent_ID',
+      keyValue: item.absentId,
+      rowNumber: item.rowNumber || undefined,
+      updates: {
+        '돌봄상태': item.careStatus,
+        '비고': item.note
+      }
+    });
+    if (res && res.ok) savedCount += 1;
+  }
+
+  alert(`✅ 결석생 돌봄 상태 ${savedCount}건이 저장되었습니다.`);
+  await queryAbsenteeCareList();
+}
+
+if (typeof window !== 'undefined') {
+  window.queryAbsenteeCareList = queryAbsenteeCareList;
+  window.saveAbsenteeCareUpdates = saveAbsenteeCareUpdates;
+}
+
+export class AbsenteeCareModule extends BaseModule {
+  constructor(opts = {}) {
+    super({
+      menuId: opts.menuId || 'PGM_ABSENTEE_CARE',
+      title: opts.title || '결석생 돌봄 관리',
+      minRole: opts.minRole || 2,
+      viewMode: opts.viewMode || getViewMode(),
+      container: opts.container || null
+    });
+  }
+
+  async fetchData() {
+    return fetchAbsenteeCareData();
+  }
+
+  renderDesktop(data) {
+    return renderAbsenteeCareViewHtml(data, false);
+  }
+
+  renderMobile(data) {
+    return renderAbsenteeCareViewHtml(data, true);
+  }
+}

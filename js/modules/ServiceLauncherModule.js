@@ -8,6 +8,7 @@ import {
   AttendanceModule
 } from './AttendanceModule.js';
 import { SmallGroupWeeklyAttendanceModule } from './SmallGroupWeeklyAttendanceModule.js';
+import { AbsenteeCareModule } from './AbsenteeCareModule.js';
 import { WeeklyDutyModule } from './WeeklyDutyModule.js';
 import { DarakbangModule } from './DarakbangModule.js';
 import { OfferingsModule } from './OfferingsModule.js';
@@ -37,6 +38,7 @@ const PROGRAM_ICON_MAP = {
   PGM_ATTENDANCE: '✅',
   PGM_ATTENDANCE_INQUIRY: '📊',
   PGM_SMALLGROUP_ATTENDANCE: '📝',
+  PGM_ABSENTEE_CARE: '🩺',
   PGM_WEEKLY_DUTY: '📋',
   PGM_BULLETIN: '📰',
   PGM_CALENDAR: '🗓️',
@@ -57,6 +59,7 @@ const PROGRAM_MODULE_KEY_MAP = {
   PGM_ATTENDANCE: 'attendanceCheck',
   PGM_ATTENDANCE_INQUIRY: 'attendanceInquiry',
   PGM_SMALLGROUP_ATTENDANCE: 'smallGroupWeeklyAttendance',
+  PGM_ABSENTEE_CARE: 'absenteeCare',
   PGM_WEEKLY_DUTY: 'weeklyDuty',
   PGM_TALENT: 'talent',
   PGM_OFFERINGS: 'offerings',
@@ -77,6 +80,7 @@ export const PORTAL_SERVICES = [
   { id: 'PGM_BOOK_REQ', icon: '📚', title: '서적·교과책 신청조회', desc: '교과책 및 신앙서적 신청/배부', minRole: 2, active: true, moduleKey: 'bookRequest' },
   { id: 'PGM_SMALLGROUP', icon: '🕊️', title: '안식일학교 9개반 소그룹', desc: '소그룹 반별 현황 및 보고서', minRole: 2, active: true, sheet: 'SmallGroup_Master' },
   { id: 'PGM_SMALLGROUP_ATTENDANCE', icon: '📝', title: '소그룹 주차별 출석 등록·조회', desc: '소그룹반별 리더·부리더 주차별 반원 출석 및 결석사유 관리', minRole: 2, active: true, moduleKey: 'smallGroupWeeklyAttendance', sheet: 'Attendance_Log' },
+  { id: 'PGM_ABSENTEE_CARE', icon: '🩺', title: '결석생 돌봄 관리', desc: '선교회장·리더 결석생 사유 조회 및 돌봄상태 관리', minRole: 2, active: true, moduleKey: 'absenteeCare', sheet: 'Absentee_Care' },
   { id: 'PGM_PRAYER', icon: '🙏', title: '중보기도신청', desc: '전체/교역자 비공개 기도제목 등록', minRole: 2, active: true, sheet: 'Prayer_Requests' },
   { id: 'PGM_E_RECEIPT', icon: '🧾', title: '전자신청_기부금영수증', desc: '기부금영수증 발급 신청 및 조회', minRole: 2, active: true, sheet: 'Donation_Receipts' },
   { id: 'PGM_E_VOUCHER', icon: '📑', title: '전자결재_지불결의서', desc: '부서 지출결의서 기안 및 결재', minRole: 4, active: true, sheet: 'Payment_Vouchers' },
@@ -108,7 +112,7 @@ function extractSheetNameFromRef(refText = '') {
   if (!txt) return '';
   const knownSheets = [
     'Portal_Programs', 'Users_Master', 'System_Logs', 'Worship_Reservations',
-    'Attendance_Log', 'Weekly_Duties', 'Talent_Ledger', 'Talent_Master',
+    'Attendance_Log', 'Absentee_Care', 'Weekly_Duties', 'Talent_Ledger', 'Talent_Master',
     'Offerings_Log', 'Book_Requests', 'SmallGroup_Master', 'SmallGroup_Reports',
     'Prayer_Requests', 'Donation_Receipts', 'Payment_Vouchers', 'Site_Contents',
     'BGM_Tracks', 'Suggestions', 'Staff_Votes', 'Checklists_Log',
@@ -447,6 +451,7 @@ export async function openServiceById(id) {
     offerings: OfferingsModule,
     bookRequest: BookRequestModule,
     smallGroupWeeklyAttendance: SmallGroupWeeklyAttendanceModule,
+    absenteeCare: AbsenteeCareModule,
     attendanceCheck: AttendanceCheckModule,
     attendanceInquiry: AttendanceInquiryModule,
     attendance: AttendanceModule,
