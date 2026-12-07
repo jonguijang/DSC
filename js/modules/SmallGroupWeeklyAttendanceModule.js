@@ -184,14 +184,17 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
     return rDate === targetDate;
   });
 
-  const absenteeReasonByUserId = new Map();
-  const absenteeReasonByName = new Map();
+  const absenteeByUserId = new Map();
+  const absenteeByName = new Map();
   dateAbsentees.forEach(r => {
     const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
     const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
-    const reason = String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim();
-    if (uid && reason) absenteeReasonByUserId.set(uid, reason);
-    if (mName && reason) absenteeReasonByName.set(mName, reason);
+    const entry = {
+      reason: String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim(),
+      careStatus: String(r['돌봄상태'] || r['처리상태'] || r.careStatus || '').trim()
+    };
+    if (uid) absenteeByUserId.set(uid, entry);
+    if (mName) absenteeByName.set(mName, entry);
   });
 
   const logByUserId = new Map();
@@ -200,12 +203,15 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
   dateLogs.forEach(r => {
     const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
     const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
-    const status = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
+    const absInfo = (uid && absenteeByUserId.get(uid)) || absenteeByName.get(mName) || null;
+    const isConvertedToPresent = absInfo && absInfo.careStatus === '출석전환';
+
+    const rawStatus = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
+    const status = isConvertedToPresent ? '출석' : rawStatus;
     const rawReason = String(
       r['결석사유'] ||
       r['사유'] ||
-      (uid && absenteeReasonByUserId.get(uid)) ||
-      (mName && absenteeReasonByName.get(mName)) ||
+      absInfo?.reason ||
       r.reason ||
       ''
     ).trim();
@@ -214,6 +220,7 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
       recordId: String(r['Record_ID'] || r['recordId'] || '').trim(),
       status,
       reason: status === '결석' ? rawReason : '',
+      careStatus: absInfo?.careStatus || '',
       userId: String(r['User_ID'] || r['userId'] || '').trim(),
       member: mName
     };
@@ -225,18 +232,18 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
     return members.map((m, idx) => {
       const uidKey = String(m.userId || '').trim().toLowerCase();
       const matchedLog = (uidKey && logByUserId.get(uidKey)) || logByName.get(m.name) || null;
-      const status = matchedLog ? matchedLog.status : '출석';
-      const fallbackReason =
-        (uidKey && absenteeReasonByUserId.get(uidKey)) ||
-        absenteeReasonByName.get(m.name) ||
-        '';
+      const absInfo = (uidKey && absenteeByUserId.get(uidKey)) || absenteeByName.get(m.name) || null;
+      const isConvertedToPresent = absInfo && absInfo.careStatus === '출석전환';
+
+      const status = isConvertedToPresent ? '출석' : (matchedLog ? matchedLog.status : '출석');
       return {
         no: idx + 1,
         userId: m.userId || matchedLog?.userId || '',
         member: m.name,
         groupName: targetGroup,
         status,
-        reason: status === '결석' ? (matchedLog?.reason || fallbackReason || '') : '',
+        reason: status === '결석' ? (matchedLog?.reason || absInfo?.reason || '') : '',
+        careStatus: absInfo?.careStatus || matchedLog?.careStatus || '',
         recordId: matchedLog?.recordId || ''
       };
     });
@@ -248,14 +255,18 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
   });
 
   return groupMatchedLogs.map((r, idx) => {
-    const status = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
     const uidKey = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
     const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`;
+    const absInfo = (uidKey && absenteeByUserId.get(uidKey)) || absenteeByName.get(mName) || null;
+    const isConvertedToPresent = absInfo && absInfo.careStatus === '출석전환';
+
+    const status = isConvertedToPresent
+      ? '출석'
+      : normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
     const reason = String(
       r['결석사유'] ||
       r['사유'] ||
-      (uidKey && absenteeReasonByUserId.get(uidKey)) ||
-      absenteeReasonByName.get(mName) ||
+      absInfo?.reason ||
       ''
     ).trim();
 
@@ -266,6 +277,7 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
       groupName: targetGroup,
       status,
       reason: status === '결석' ? reason : '',
+      careStatus: absInfo?.careStatus || '',
       recordId: String(r['Record_ID'] || r['recordId'] || '').trim()
     };
   });
@@ -526,7 +538,7 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
       </div>
 
       <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span>안식일(토) 자동선택 · 결석자는 ${ABSENTEE_SHEET_NAME} 관리 · 출석변경 시 출석전환</span>
+        <span>안식일(토) 자동선택 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동</span>
         <span id="sg-weekly-count-text" class="font-semibold">총 ${(data?.rows || []).length}명</span>
       </div>
 
@@ -660,13 +672,16 @@ export async function saveSmallGroupWeeklyAttendance() {
 
   for (const item of payloadItems) {
     const matchedAttRows = findMatchingRows(existingAttRows, dateStr, item.userId, item.member);
+    const matchedAbsRows = findMatchingRows(existingAbsRows, dateStr, item.userId, item.member);
+    const isConvertedInSheet = matchedAbsRows.some(r => String(r['돌봄상태'] || '').trim() === '출석전환');
+    const effectiveStatus = (isConvertedInSheet && item.status === '결석') ? '출석' : item.status;
 
     if (matchedAttRows.length > 0) {
       const primaryAtt = matchedAttRows[0];
       const attRecordId = String(primaryAtt['Record_ID'] || primaryAtt['recordId'] || item.recordId || '').trim();
       const prevStatus = normalizeAttendanceStatus(primaryAtt['출석상태'] || primaryAtt['출석여부'] || '');
 
-      if (attRecordId && prevStatus !== item.status) {
+      if (attRecordId && prevStatus !== effectiveStatus) {
         try {
           const updAttRes = await callApi('updateRow', {
             sheetName: 'Attendance_Log',
@@ -674,13 +689,13 @@ export async function saveSmallGroupWeeklyAttendance() {
             keyValue: attRecordId,
             rowNumber: primaryAtt._rowNumber || undefined,
             updates: {
-              '출석상태': item.status,
+              '출석상태': effectiveStatus,
               '입력자': actorName
             }
           });
           if (updAttRes && updAttRes.ok) {
             updatedAttCount += 1;
-            primaryAtt['출석상태'] = item.status;
+            primaryAtt['출석상태'] = effectiveStatus;
           } else {
             skippedAttCount += 1;
           }
@@ -700,7 +715,7 @@ export async function saveSmallGroupWeeklyAttendance() {
           User_ID: item.userId || '',
           '성명': item.member,
           '소속반': groupName,
-          '출석상태': item.status,
+          '출석상태': effectiveStatus,
           '입력자': actorName
         }
       });
@@ -712,14 +727,12 @@ export async function saveSmallGroupWeeklyAttendance() {
           User_ID: item.userId || '',
           '성명': item.member,
           '소속반': groupName,
-          '출석상태': item.status
+          '출석상태': effectiveStatus
         });
       }
     }
 
-    const matchedAbsRows = findMatchingRows(existingAbsRows, dateStr, item.userId, item.member);
-
-    if (item.status === '결석') {
+    if (effectiveStatus === '결석') {
       if (matchedAbsRows.length === 0) {
         try {
           const absRes = await callApi('insertRow', {
@@ -753,13 +766,9 @@ export async function saveSmallGroupWeeklyAttendance() {
       } else {
         const primaryAbs = matchedAbsRows[0];
         const absId = String(primaryAbs['Absent_ID'] || primaryAbs['absentId'] || '').trim();
-        const currentCare = String(primaryAbs['돌봄상태'] || '').trim();
         const updates = {};
         if (item.reason && item.reason !== String(primaryAbs['결석사유'] || '').trim()) {
           updates['결석사유'] = item.reason;
-        }
-        if (currentCare === '출석전환') {
-          updates['돌봄상태'] = '미확인';
         }
         if (absId && Object.keys(updates).length > 0) {
           try {
@@ -775,7 +784,6 @@ export async function saveSmallGroupWeeklyAttendance() {
         }
       }
     } else if (matchedAbsRows.length > 0) {
-      // 결석이었다가 출석 또는 지각으로 변경된 경우 -> 돌봄상태 '출석전환'
       for (const absRow of matchedAbsRows) {
         const absId = String(absRow['Absent_ID'] || absRow['absentId'] || '').trim();
         const currentCare = String(absRow['돌봄상태'] || '').trim();

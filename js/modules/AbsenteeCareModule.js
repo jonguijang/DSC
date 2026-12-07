@@ -8,6 +8,7 @@ import { normalizeDateYMD, getQuarterAndWeekLabel, formatSabbathShortLabel } fro
 
 const CARE_STATUS_OPTIONS = ['미확인', '연락완료', '방문예정', '출석전환', '완료'];
 const ABSENTEE_SHEET_NAME = 'Absentee_Care';
+const ATTENDANCE_SHEET_NAME = 'Attendance_Log';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -322,7 +323,7 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
       </div>
 
       <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span>선교회장·리더 결석생 돌봄 · ${data?.isLive ? '실시간 연동' : '샘플'}</span>
+        <span>선교회장·리더 결석생 돌봄 · 출석전환 시 출석부도 출석 반영</span>
         <span id="abs-care-summary-text" class="font-semibold">
           총 ${filteredRows.length}명 (미확인 ${pendingCount} · 완료/전환 ${doneCount})
         </span>
@@ -363,6 +364,57 @@ export async function queryAbsenteeCareList() {
   }
 }
 
+async function syncAttendanceLogToPresent_(convertedItems = []) {
+  if (!convertedItems.length) return 0;
+  let attRows = [];
+  try {
+    const res = await callApi('querySheet', { sheetName: ATTENDANCE_SHEET_NAME });
+    if (res && res.ok && Array.isArray(res.rows)) {
+      attRows = res.rows;
+    }
+  } catch (e) {
+    return 0;
+  }
+
+  let synced = 0;
+  for (const item of convertedItems) {
+    const targetDate = normalizeDateYMD(item.dateStr);
+    const targetUid = String(item.userId || '').trim().toLowerCase();
+    const targetName = sanitizeMemberName(item.member || '').trim().toLowerCase();
+    if (!targetDate) continue;
+
+    const matches = attRows.filter(r => {
+      const rDate = normalizeDateYMD(r['예배일자'] || r['일자'] || r.date || '');
+      if (rDate !== targetDate) return false;
+      const rUid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+      const rName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim().toLowerCase();
+      return (targetUid && rUid === targetUid) || (targetName && rName === targetName);
+    });
+
+    for (const mRow of matches) {
+      const recId = String(mRow['Record_ID'] || mRow['recordId'] || '').trim();
+      const curStatus = String(mRow['출석상태'] || mRow['출석여부'] || '').trim();
+      if (!recId || curStatus === '출석') continue;
+      try {
+        const upd = await callApi('updateRow', {
+          sheetName: ATTENDANCE_SHEET_NAME,
+          keyField: 'Record_ID',
+          keyValue: recId,
+          rowNumber: mRow._rowNumber || undefined,
+          updates: {
+            '출석상태': '출석'
+          }
+        });
+        if (upd && upd.ok) {
+          synced += 1;
+          mRow['출석상태'] = '출석';
+        }
+      } catch (e) {}
+    }
+  }
+  return synced;
+}
+
 export async function saveAbsenteeCareUpdates() {
   const currentFiltered = window._absenteeCareState?.filteredRows || [];
   if (!currentFiltered.length) {
@@ -389,6 +441,8 @@ export async function saveAbsenteeCareUpdates() {
   }
 
   let savedCount = 0;
+  const convertedItems = [];
+
   for (const item of updatedItems) {
     const res = await callApi('updateRow', {
       sheetName: ABSENTEE_SHEET_NAME,
@@ -400,10 +454,19 @@ export async function saveAbsenteeCareUpdates() {
         '비고': item.note
       }
     });
-    if (res && res.ok) savedCount += 1;
+    if (res && res.ok) {
+      savedCount += 1;
+      if (item.careStatus === '출석전환') {
+        convertedItems.push(item);
+      }
+    }
   }
 
-  alert(`✅ 결석생 돌봄 상태 ${savedCount}건이 저장되었습니다.`);
+  const attSyncedCount = await syncAttendanceLogToPresent_(convertedItems);
+  alert(
+    `✅ 결석생 돌봄 상태 ${savedCount}건이 저장되었습니다.` +
+    (attSyncedCount > 0 ? `\n- 출석부(Attendance_Log) '출석' 반영: ${attSyncedCount}건` : '')
+  );
   await queryAbsenteeCareList();
 }
 
