@@ -38,68 +38,40 @@ export function escapeHtmlAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-function parseSingleDate_(rawVal) {
-  if (!rawVal) return null;
-  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
-    return new Date(rawVal.getFullYear(), rawVal.getMonth(), rawVal.getDate());
-  }
-
-  const txt = String(rawVal).trim();
-  if (!txt) return null;
-
-  const clean = txt.replace(/\([^)]*\)/g, '').trim();
-
-  let m = clean.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})/);
-  if (m) {
-    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  m = clean.match(/^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?/);
-  if (m) {
-    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  const now = new Date();
-  m = clean.match(/^(\d{1,2})\s*월\s*(\d{1,2})\s*일?/);
-  if (m) {
-    const dt = new Date(now.getFullYear(), Number(m[1]) - 1, Number(m[2]));
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  m = clean.match(/^(\d{1,2})[./-](\d{1,2})$/);
-  if (m) {
-    const dt = new Date(now.getFullYear(), Number(m[1]) - 1, Number(m[2]));
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  return null;
-}
-
 export function parseNoticeDateRange(rawRange) {
-  if (!rawRange) return null;
-
-  if (rawRange instanceof Date && !isNaN(rawRange.getTime())) {
-    const d = new Date(rawRange.getFullYear(), rawRange.getMonth(), rawRange.getDate());
-    return {
-      startDay: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0),
-      endDay: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999),
-      label: formatDateKey_(d)
-    };
-  }
-
-  const txt = String(rawRange).trim();
+  const txt = String(rawRange || '').trim();
   if (!txt) return null;
 
   const parts = txt.split(/~|–|—|−/).map(s => s.trim()).filter(Boolean);
-  const startDt = parseSingleDate_(parts[0]);
-  if (!startDt) return null;
+  if (parts.length < 2) return null;
 
-  let endDt = parts[1] ? parseSingleDate_(parts[1]) : new Date(startDt.getTime());
-  if (!endDt) endDt = new Date(startDt.getTime());
+  const parseOne = (token, fallbackYear = 2026) => {
+    const clean = token.replace(/\([^)]*\)/g, '').trim();
 
-  if (endDt < startDt && parts[1] && !/^\d{4}/.test(parts[1].replace(/\([^)]*\)/g, '').trim())) {
+    let m = clean.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+
+    m = clean.match(/^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+
+    m = clean.match(/^(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/);
+    if (m) return new Date(fallbackYear, Number(m[1]) - 1, Number(m[2]));
+
+    m = clean.match(/^(\d{1,2})[./-](\d{1,2})$/);
+    if (m) return new Date(fallbackYear, Number(m[1]) - 1, Number(m[2]));
+
+    return null;
+  };
+
+  const now = new Date();
+  const defaultYear = now.getFullYear();
+  const startDt = parseOne(parts[0], defaultYear);
+  if (!startDt || isNaN(startDt.getTime())) return null;
+
+  let endDt = parts[1] ? parseOne(parts[1], startDt.getFullYear()) : new Date(startDt.getTime());
+  if (!endDt || isNaN(endDt.getTime())) endDt = new Date(startDt.getTime());
+
+  if (endDt < startDt && !/^\d{4}/.test(parts[1] || '')) {
     endDt.setFullYear(startDt.getFullYear() + 1);
   }
 
@@ -108,45 +80,11 @@ export function parseNoticeDateRange(rawRange) {
   return { startDay, endDay, label: txt };
 }
 
-function formatDateKey_(dt) {
-  if (!(dt instanceof Date) || isNaN(dt.getTime())) return '9999-12-31';
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
 export function isNoticeActiveToday(rawRange, refDate = new Date()) {
   const range = parseNoticeDateRange(rawRange);
   if (!range) return true;
-  const nowDay = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 12, 0, 0, 0);
-  const t = nowDay.getTime();
+  const t = refDate.getTime();
   return t >= range.startDay.getTime() && t <= range.endDay.getTime();
-}
-
-function isWithinExposurePeriod_(row, refDate = new Date()) {
-  const rawStart = row['노출시작일자'] ?? row['노출시작'] ?? '';
-  const rawEnd = row['노출종료일자'] ?? row['노출종료'] ?? '';
-
-  const startDt = parseSingleDate_(rawStart);
-  const endDt = parseSingleDate_(rawEnd);
-
-  if (!startDt && !endDt) return true;
-
-  const todayStart = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 0, 0, 0, 0).getTime();
-  const todayEnd = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 23, 59, 59, 999).getTime();
-
-  if (startDt) {
-    const sTime = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate(), 0, 0, 0, 0).getTime();
-    if (todayEnd < sTime) return false;
-  }
-
-  if (endDt) {
-    const eTime = new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate(), 23, 59, 59, 999).getTime();
-    if (todayStart > eTime) return false;
-  }
-
-  return true;
 }
 
 function isNoticeVisibleY(rawFlag) {
@@ -162,15 +100,12 @@ function normalizeSiteNoticeRow(r) {
 
   if (category !== '공지사항') return null;
   if (!isNoticeVisibleY(visibleFlag)) return null;
-  if (!isWithinExposurePeriod_(r)) return null;
 
   const title = String(r['제목'] ?? r['Title'] ?? contentKey ?? '공지사항').trim();
   const body = String(r['본문내용'] ?? r['내용'] ?? r['Content'] ?? r['설명'] ?? '').trim();
   const linkUrl = String(r['연결URL'] ?? r['URL'] ?? r['링크'] ?? '').trim();
   const scheduleText = String(r['성경구절_출처'] ?? '').trim();
   const updated = String(r['수정일시'] ?? r['등록일'] ?? r['일자'] ?? '').trim();
-  const eventDateObj = parseSingleDate_(r['행사일자'] ?? '');
-  const eventDateKey = eventDateObj ? formatDateKey_(eventDateObj) : '9999-12-31';
 
   return {
     id: contentKey || title,
@@ -179,7 +114,6 @@ function normalizeSiteNoticeRow(r) {
     body: body || (linkUrl ? `관련 링크: ${linkUrl}` : '상세 안내가 등록되었습니다.'),
     linkUrl,
     period: scheduleText,
-    eventDateKey,
     meta: scheduleText || (updated ? updated.slice(0, 10) : '공지사항')
   };
 }
@@ -195,9 +129,7 @@ function extractSiteContentsRows(hubCache) {
   return readCachedNoticesFromStorage();
 }
 
-function compareEventDateAsc(a, b) {
-  const dateCmp = String(a.eventDateKey || '9999-12-31').localeCompare(String(b.eventDateKey || '9999-12-31'));
-  if (dateCmp !== 0) return dateCmp;
+function compareContentKeyAsc(a, b) {
   return String(a.contentKey || a.id || '').localeCompare(
     String(b.contentKey || b.id || ''),
     undefined,
@@ -205,7 +137,7 @@ function compareEventDateAsc(a, b) {
   );
 }
 
-export function getNoticesPreviewList(hubCache, limit = 5) {
+export function getNoticesPreviewList(hubCache) {
   const siteRows = extractSiteContentsRows(hubCache);
   const list = [];
 
@@ -214,8 +146,7 @@ export function getNoticesPreviewList(hubCache, limit = 5) {
     if (item) list.push(item);
   });
 
-  const sorted = list.sort(compareEventDateAsc);
-  return typeof limit === 'number' && limit > 0 ? sorted.slice(0, limit) : sorted;
+  return list.sort(compareContentKeyAsc);
 }
 
 export async function refreshSiteContentsNotices(state) {
@@ -273,7 +204,7 @@ export async function openNoticesModal(state, initialNoticeId = '') {
 
   await refreshSiteContentsNotices(state);
 
-  const notices = getNoticesPreviewList(state?.hubCache, 0);
+  const notices = getNoticesPreviewList(state?.hubCache);
   window.__dscActiveNotices = notices;
   window.__dscModalNoticeDetailId = initialNoticeId || '';
 
@@ -343,7 +274,7 @@ export function renderNoticesPreviewSection(containerEl, state, onSelectNotice =
   if (!containerEl) return;
 
   const paint = () => {
-    const notices = getNoticesPreviewList(state?.hubCache, 5);
+    const notices = getNoticesPreviewList(state?.hubCache);
     window.__dscActiveNotices = notices;
 
     if (!notices.length) {
