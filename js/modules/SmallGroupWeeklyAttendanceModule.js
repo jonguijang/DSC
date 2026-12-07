@@ -6,6 +6,7 @@ import { BaseModule } from '../core/BaseModule.js';
 import { loadSmallGroupList, getSmallGroupListSync, renderSmallGroupSelectHtml } from './SmallGroupSelectModule.js';
 
 const ATTENDANCE_STATUS_OPTIONS = ['출석', '결석', '지각'];
+const ABSENTEE_SHEET_NAME = 'Absentee_Care';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -59,7 +60,7 @@ export function normalizeDateYMD(rawDate) {
 export function snapToSabbathYMD(rawDate) {
   const baseStr = normalizeDateYMD(rawDate) || getTodayYmdLocal();
   const dt = parseYmdToDate(baseStr) || new Date();
-  const day = dt.getDay(); // 0:일 ~ 6:토
+  const day = dt.getDay();
   const diffToSat = day === 6 ? 0 : (6 - day);
   const sabbathDt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + diffToSat);
   return formatYmdFromDate(sabbathDt);
@@ -101,12 +102,20 @@ function normalizeAttendanceStatus(rawStatus) {
   return '출석';
 }
 
+function makeAttendanceMatchKey(dateStr, userId, memberName) {
+  const ymd = normalizeDateYMD(dateStr);
+  const uid = String(userId || '').trim().toLowerCase();
+  const name = sanitizeMemberName(memberName || '').trim().toLowerCase();
+  return `${ymd}::${uid || '-'}::${name || '-'}`;
+}
+
 window._sgWeeklyState = window._sgWeeklyState || {
   groupName: '소망반',
   dateStr: snapToSabbathYMD(getTodayYmdLocal()),
   leaderName: '',
   members: [],
   logs: [],
+  absenteeLogs: [],
   rows: []
 };
 
@@ -167,7 +176,7 @@ function extractMembersByGroup(usersRows = [], groupName = '') {
   return list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 }
 
-function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
+function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, absenteeRows = [] }) {
   const targetGroup = normalizeGroupName(groupName) || '소망반';
   const targetDate = snapToSabbathYMD(dateStr);
   const members = extractMembersByGroup(usersRows, targetGroup);
@@ -177,6 +186,21 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
     return rDate === targetDate;
   });
 
+  const dateAbsentees = (Array.isArray(absenteeRows) ? absenteeRows : []).filter(r => {
+    const rDate = normalizeDateYMD(r['예배일자'] || r['일자'] || r.date || '');
+    return rDate === targetDate;
+  });
+
+  const absenteeReasonByUserId = new Map();
+  const absenteeReasonByName = new Map();
+  dateAbsentees.forEach(r => {
+    const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+    const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
+    const reason = String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim();
+    if (uid && reason) absenteeReasonByUserId.set(uid, reason);
+    if (mName && reason) absenteeReasonByName.set(mName, reason);
+  });
+
   const logByUserId = new Map();
   const logByName = new Map();
 
@@ -184,10 +208,19 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
     const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
     const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
     const status = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
+    const rawReason = String(
+      r['결석사유'] ||
+      r['사유'] ||
+      (uid && absenteeReasonByUserId.get(uid)) ||
+      (mName && absenteeReasonByName.get(mName)) ||
+      r.reason ||
+      ''
+    ).trim();
+
     const entry = {
       recordId: String(r['Record_ID'] || r['recordId'] || '').trim(),
       status,
-      reason: status === '결석' ? String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim() : '',
+      reason: status === '결석' ? rawReason : '',
       userId: String(r['User_ID'] || r['userId'] || '').trim(),
       member: mName
     };
@@ -200,13 +233,17 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
       const uidKey = String(m.userId || '').trim().toLowerCase();
       const matchedLog = (uidKey && logByUserId.get(uidKey)) || logByName.get(m.name) || null;
       const status = matchedLog ? matchedLog.status : '출석';
+      const fallbackReason =
+        (uidKey && absenteeReasonByUserId.get(uidKey)) ||
+        absenteeReasonByName.get(m.name) ||
+        '';
       return {
         no: idx + 1,
         userId: m.userId || matchedLog?.userId || '',
         member: m.name,
         groupName: targetGroup,
         status,
-        reason: status === '결석' ? (matchedLog?.reason || '') : '',
+        reason: status === '결석' ? (matchedLog?.reason || fallbackReason || '') : '',
         recordId: matchedLog?.recordId || ''
       };
     });
@@ -219,13 +256,23 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
 
   return groupMatchedLogs.map((r, idx) => {
     const status = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
+    const uidKey = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+    const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`;
+    const reason = String(
+      r['결석사유'] ||
+      r['사유'] ||
+      (uidKey && absenteeReasonByUserId.get(uidKey)) ||
+      absenteeReasonByName.get(mName) ||
+      ''
+    ).trim();
+
     return {
       no: idx + 1,
       userId: String(r['User_ID'] || r['userId'] || '').trim(),
-      member: sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`,
+      member: mName,
       groupName: targetGroup,
       status,
-      reason: status === '결석' ? String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim() : '',
+      reason: status === '결석' ? reason : '',
       recordId: String(r['Record_ID'] || r['recordId'] || '').trim()
     };
   });
@@ -255,7 +302,8 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
       groupName: selectedGroup,
       dateStr: selectedDate,
       usersRows: sampleUsers,
-      logRows: sampleLogs
+      logRows: sampleLogs,
+      absenteeRows: []
     });
     const nextState = {
       groupName: selectedGroup,
@@ -263,6 +311,7 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
       leaderName,
       users: sampleUsers,
       logs: sampleLogs,
+      absenteeLogs: [],
       rows,
       isLive: false
     };
@@ -272,12 +321,14 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
 
   let usersRows = window._sgWeeklyState.users || [];
   let logRows = window._sgWeeklyState.logs || [];
+  let absenteeRows = window._sgWeeklyState.absenteeLogs || [];
   let isLive = false;
 
   try {
-    const [usersRes, logsRes] = await Promise.all([
+    const [usersRes, logsRes, absRes] = await Promise.all([
       callApi('querySheet', { sheetName: 'Users_Master' }),
-      callApi('querySheet', { sheetName: 'Attendance_Log' })
+      callApi('querySheet', { sheetName: 'Attendance_Log' }),
+      callApi('querySheet', { sheetName: ABSENTEE_SHEET_NAME }).catch(() => null)
     ]);
 
     if (usersRes && usersRes.ok && Array.isArray(usersRes.rows)) {
@@ -286,6 +337,9 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
     if (logsRes && logsRes.ok && Array.isArray(logsRes.rows)) {
       logRows = logsRes.rows;
       isLive = true;
+    }
+    if (absRes && absRes.ok && Array.isArray(absRes.rows)) {
+      absenteeRows = absRes.rows;
     }
   } catch (err) {
     console.warn('[SmallGroupWeeklyAttendanceModule] 데이터 조회 폴백:', err);
@@ -296,7 +350,8 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
     groupName: selectedGroup,
     dateStr: selectedDate,
     usersRows,
-    logRows
+    logRows,
+    absenteeRows
   });
 
   const nextState = {
@@ -305,6 +360,7 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
     leaderName,
     users: usersRows,
     logs: logRows,
+    absenteeLogs: absenteeRows,
     rows,
     isLive
   };
@@ -433,7 +489,6 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
 
   return `
     <div id="sg-weekly-attendance-root" class="space-y-2">
-      <!-- 상단 제어 메뉴 -->
       <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-1.5">
           <div class="flex items-center gap-1">
@@ -478,7 +533,7 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
       </div>
 
       <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span>안식일(토) 자동선택 · ${data?.isLive ? '실시간 연동' : '샘플'} · 결석 시 사유 입력</span>
+        <span>안식일(토) 자동선택 · 결석자는 ${ABSENTEE_SHEET_NAME} 별도 기록 · 중복방지 적용</span>
         <span id="sg-weekly-count-text" class="font-semibold">총 ${(data?.rows || []).length}명</span>
       </div>
 
@@ -534,6 +589,26 @@ export async function querySmallGroupWeeklyAttendance() {
   }
 }
 
+function collectExistingKeys(rows = []) {
+  const keys = new Set();
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    const dt = normalizeDateYMD(r['예배일자'] || r['일자'] || r.date || '');
+    const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+    const name = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim().toLowerCase();
+    if (!dt) return;
+    if (uid) keys.add(`${dt}::uid::${uid}`);
+    if (name) keys.add(`${dt}::name::${name}`);
+  });
+  return keys;
+}
+
+function hasDuplicateRecord(existingKeys, dateStr, userId, memberName) {
+  const dt = normalizeDateYMD(dateStr);
+  const uid = String(userId || '').trim().toLowerCase();
+  const name = sanitizeMemberName(memberName || '').trim().toLowerCase();
+  return (uid && existingKeys.has(`${dt}::uid::${uid}`)) || (name && existingKeys.has(`${dt}::name::${name}`));
+}
+
 export async function saveSmallGroupWeeklyAttendance() {
   const currentRows = window._sgWeeklyState?.rows || [];
   const groupName = normalizeGroupName(
@@ -542,6 +617,7 @@ export async function saveSmallGroupWeeklyAttendance() {
   const dateStr = snapToSabbathYMD(
     document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState?.dateStr || getTodayYmdLocal()
   );
+  const weekLabel = getQuarterAndWeekLabel(dateStr);
 
   if (!currentRows.length) {
     alert('저장할 반원 목록이 없습니다.');
@@ -558,6 +634,7 @@ export async function saveSmallGroupWeeklyAttendance() {
       ...row,
       groupName,
       dateStr,
+      weekLabel,
       status,
       reason
     };
@@ -565,32 +642,94 @@ export async function saveSmallGroupWeeklyAttendance() {
 
   if (!state?.currentIdToken) {
     window._sgWeeklyState.rows = payloadItems;
-    alert(`✅ [시연] ${groupName} (${formatSabbathShortLabel(dateStr)}) 반원 ${payloadItems.length}명 출석 내용이 반영되었습니다.`);
+    const absCount = payloadItems.filter(i => i.status === '결석').length;
+    alert(`✅ [시연] ${groupName} (${formatSabbathShortLabel(dateStr)}) ${payloadItems.length}명 반영 (결석생 ${absCount}명 별도 관리 대상)`);
     return;
   }
 
+  let existingAttRows = window._sgWeeklyState?.logs || [];
+  let existingAbsRows = window._sgWeeklyState?.absenteeLogs || [];
+  try {
+    const [latestAttRes, latestAbsRes] = await Promise.all([
+      callApi('querySheet', { sheetName: 'Attendance_Log' }),
+      callApi('querySheet', { sheetName: ABSENTEE_SHEET_NAME }).catch(() => null)
+    ]);
+    if (latestAttRes && latestAttRes.ok && Array.isArray(latestAttRes.rows)) {
+      existingAttRows = latestAttRes.rows;
+    }
+    if (latestAbsRes && latestAbsRes.ok && Array.isArray(latestAbsRes.rows)) {
+      existingAbsRows = latestAbsRes.rows;
+    }
+  } catch (e) {}
+
+  const attExistingKeys = collectExistingKeys(existingAttRows);
+  const absExistingKeys = collectExistingKeys(existingAbsRows);
   const actorName = sanitizeMemberName(state?.currentUserProfile?.name || '리더');
-  let savedCount = 0;
+
+  let savedAttCount = 0;
+  let skippedAttCount = 0;
+  let savedAbsCount = 0;
 
   for (const item of payloadItems) {
-    const res = await callApi('insertRow', {
-      sheetName: 'Attendance_Log',
-      record: {
-        Record_ID: item.recordId || `ATT-${Date.now()}-${item.no}`,
-        '예배일자': dateStr,
-        '예배구분(화/금/안)': '안식일예배',
-        User_ID: item.userId || '',
-        '성명': item.member,
-        '소속반': groupName,
-        '출석상태': item.status,
-        '결석사유': item.reason,
-        '입력자': actorName
+    if (hasDuplicateRecord(attExistingKeys, dateStr, item.userId, item.member)) {
+      skippedAttCount += 1;
+    } else {
+      const res = await callApi('insertRow', {
+        sheetName: 'Attendance_Log',
+        record: {
+          Record_ID: `ATT-${Date.now()}-${item.no}`,
+          '예배일자': dateStr,
+          '예배구분(화/금/안)': '안식일예배',
+          User_ID: item.userId || '',
+          '성명': item.member,
+          '소속반': groupName,
+          '출석상태': item.status,
+          '입력자': actorName
+        }
+      });
+      if (res && res.ok) {
+        savedAttCount += 1;
+        const uid = String(item.userId || '').trim().toLowerCase();
+        const nm = sanitizeMemberName(item.member || '').trim().toLowerCase();
+        if (uid) attExistingKeys.add(`${dateStr}::uid::${uid}`);
+        if (nm) attExistingKeys.add(`${dateStr}::name::${nm}`);
       }
-    });
-    if (res && res.ok) savedCount += 1;
+    }
+
+    if (item.status === '결석' && !hasDuplicateRecord(absExistingKeys, dateStr, item.userId, item.member)) {
+      try {
+        const absRes = await callApi('insertRow', {
+          sheetName: ABSENTEE_SHEET_NAME,
+          record: {
+            Absent_ID: `ABS-${Date.now()}-${item.no}`,
+            '예배일자': dateStr,
+            '기수주차': weekLabel,
+            '소속반': groupName,
+            User_ID: item.userId || '',
+            '성명': item.member,
+            '결석사유': item.reason,
+            '돌봄상태': '미확인',
+            '입력자': actorName
+          }
+        });
+        if (absRes && absRes.ok) {
+          savedAbsCount += 1;
+          const uid = String(item.userId || '').trim().toLowerCase();
+          const nm = sanitizeMemberName(item.member || '').trim().toLowerCase();
+          if (uid) absExistingKeys.add(`${dateStr}::uid::${uid}`);
+          if (nm) absExistingKeys.add(`${dateStr}::name::${nm}`);
+        }
+      } catch (e) {
+        console.warn('[SmallGroupWeeklyAttendanceModule] Absentee_Care 저장 스킵:', e);
+      }
+    }
   }
 
-  alert(`✅ ${groupName} (${formatSabbathShortLabel(dateStr)}) 출석 ${savedCount}건이 저장되었습니다.`);
+  alert(
+    `✅ ${groupName} (${formatSabbathShortLabel(dateStr)})\n` +
+    `- 출석 저장: ${savedAttCount}건 (중복 제외: ${skippedAttCount}건)\n` +
+    `- 결석생 별도 기록(${ABSENTEE_SHEET_NAME}): ${savedAbsCount}건`
+  );
   await querySmallGroupWeeklyAttendance();
 }
 
