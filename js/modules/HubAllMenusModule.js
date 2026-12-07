@@ -158,6 +158,20 @@ export const DEFAULT_PORTAL_MENUS = [
     정렬순서: 220
   },
   {
+    Menu_ID: 'PGM_SMALLGROUP_ATTENDANCE',
+    영역구분: '신앙',
+    메뉴명: '소그룹 주차별 출석 등록·조회',
+    간략설명: '소그룹반별 리더·부리더 주차별 반원 출석 및 결석사유 관리',
+    아이콘: '📝',
+    모듈클래스명: 'SmallGroupWeeklyAttendanceModule',
+    외부링크URL: '',
+    허용권한: '다산교회',
+    PC노출: 'Y',
+    모바일노출: 'Y',
+    사용여부: 'Y',
+    정렬순서: 225
+  },
+  {
     Menu_ID: 'MOD_OFFERING',
     영역구분: '신앙',
     메뉴명: '헌금내역 조회',

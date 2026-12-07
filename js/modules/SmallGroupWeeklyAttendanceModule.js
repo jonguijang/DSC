@@ -1,0 +1,544 @@
+// SmallGroupWeeklyAttendanceModule.js - 소그룹반별 리더/부리더 주차별 반원 출석 등록·조회 모듈
+import { ROLE_LEVEL } from '../core/config.js';
+import { state, sanitizeMemberName, getViewMode } from '../core/state.js';
+import { callApi } from '../core/api.js';
+import { BaseModule } from '../core/BaseModule.js';
+import { loadSmallGroupList, getSmallGroupListSync, renderSmallGroupSelectHtml } from './SmallGroupSelectModule.js';
+
+const ATTENDANCE_STATUS_OPTIONS = ['출석', '결석', '지각'];
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getTodayYmdLocal() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function normalizeDateYMD(rawDate) {
+  const str = String(rawDate || '').trim();
+  if (!str || str === '-') return '';
+  const ymdOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (ymdOnly) {
+    return `${ymdOnly[1]}-${ymdOnly[2]}-${ymdOnly[3]}`;
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return str.slice(0, 10);
+}
+
+export function getQuarterAndWeekLabel(dateStr) {
+  const ymd = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+  const [yStr, mStr, dStr] = ymd.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  const quarter = Math.floor((month - 1) / 3) + 1;
+  const quarterStart = new Date(year, (quarter - 1) * 3, 1);
+  const current = new Date(year, month - 1, day);
+  const diffDays = Math.max(0, Math.floor((current - quarterStart) / 86400000));
+  const weekNo = Math.floor(diffDays / 7) + 1;
+  return `${year}년${quarter}기 ${weekNo}주차`;
+}
+
+export function formatShortMonthDay(dateStr) {
+  const ymd = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+  const [, mStr, dStr] = ymd.split('-');
+  return `${Number(mStr)}월${Number(dStr)}일`;
+}
+
+function normalizeGroupName(val) {
+  const s = String(val || '').trim();
+  if (!s || s === '-' || s === '미지정') return '';
+  return s;
+}
+
+function normalizeAttendanceStatus(rawStatus) {
+  const s = String(rawStatus || '').trim();
+  if (s === '결석') return '결석';
+  if (s === '지각') return '지각';
+  return '출석';
+}
+
+window._sgWeeklyState = window._sgWeeklyState || {
+  groupName: '소망반',
+  dateStr: getTodayYmdLocal(),
+  leaderName: '',
+  members: [],
+  logs: [],
+  rows: []
+};
+
+function findLeaderForGroup(groupName, groupItems = [], usersRows = []) {
+  const cleanGroup = normalizeGroupName(groupName);
+  const matchedGroup = (groupItems || []).find(g => normalizeGroupName(g.name) === cleanGroup);
+  if (matchedGroup && String(matchedGroup.leader || '').trim()) {
+    return String(matchedGroup.leader).trim();
+  }
+
+  const leaderCandidate = (usersRows || []).find(u => {
+    const uGroup = normalizeGroupName(u['소속반(1~9반)'] || u['소속반'] || u['소그룹반'] || u.groupName || '');
+    if (uGroup !== cleanGroup) return false;
+    const roleText = `${u['직분'] || ''} ${u['세부역할태그'] || ''} ${u['권한등급'] || ''}`;
+    return /반장|리더|부리더|LEADER/i.test(roleText);
+  });
+
+  if (leaderCandidate) {
+    return sanitizeMemberName(leaderCandidate['성명'] || leaderCandidate['이름'] || '').trim();
+  }
+
+  const profileGroup = normalizeGroupName(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
+  if (profileGroup === cleanGroup && ROLE_LEVEL[state?.currentRole] >= 3) {
+    return sanitizeMemberName(state?.currentUserProfile?.name || '').trim();
+  }
+
+  return '-';
+}
+
+function extractMembersByGroup(usersRows = [], groupName = '') {
+  const cleanGroup = normalizeGroupName(groupName);
+  const seen = new Set();
+  const list = [];
+
+  (Array.isArray(usersRows) ? usersRows : []).forEach(u => {
+    if (!u || typeof u !== 'object') return;
+    const uGroup = normalizeGroupName(
+      u['소속반(1~9반)'] || u['소속반'] || u['소그룹반'] || u['반명'] || u.groupName || ''
+    );
+    if (!cleanGroup || uGroup !== cleanGroup) return;
+
+    const name = sanitizeMemberName(u['성명'] || u['이름'] || u['name'] || '').trim();
+    if (!name || name === '성도') return;
+
+    const userId = String(u['User_ID'] || u['userId'] || '').trim();
+    const email = String(u['Google_Email'] || u['email'] || '').trim();
+    const key = `${userId.toLowerCase()}|${name}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    list.push({
+      userId: userId || (email.includes('@') ? email.split('@')[0].trim() : ''),
+      name,
+      groupName: uGroup
+    });
+  });
+
+  return list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+
+function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
+  const targetGroup = normalizeGroupName(groupName) || '소망반';
+  const targetDate = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+  const members = extractMembersByGroup(usersRows, targetGroup);
+
+  const dateLogs = (Array.isArray(logRows) ? logRows : []).filter(r => {
+    const rDate = normalizeDateYMD(r['예배일자'] || r['일자'] || r['출석일'] || r.date || '');
+    return rDate === targetDate;
+  });
+
+  const logByUserId = new Map();
+  const logByName = new Map();
+
+  dateLogs.forEach(r => {
+    const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+    const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
+    const entry = {
+      recordId: String(r['Record_ID'] || r['recordId'] || '').trim(),
+      status: normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석'),
+      reason: String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim(),
+      userId: String(r['User_ID'] || r['userId'] || '').trim(),
+      member: mName
+    };
+    if (uid) logByUserId.set(uid, entry);
+    if (mName) logByName.set(mName, entry);
+  });
+
+  if (members.length) {
+    return members.map((m, idx) => {
+      const uidKey = String(m.userId || '').trim().toLowerCase();
+      const matchedLog = (uidKey && logByUserId.get(uidKey)) || logByName.get(m.name) || null;
+      return {
+        no: idx + 1,
+        userId: m.userId || matchedLog?.userId || '',
+        member: m.name,
+        groupName: targetGroup,
+        status: matchedLog ? matchedLog.status : '출석',
+        reason: matchedLog ? matchedLog.reason : '',
+        recordId: matchedLog?.recordId || ''
+      };
+    });
+  }
+
+  const groupMatchedLogs = dateLogs.filter(r => {
+    const rGroup = normalizeGroupName(r['소속반'] || r['소그룹반'] || r['반'] || r.groupNo || '');
+    return !rGroup || rGroup === targetGroup;
+  });
+
+  return groupMatchedLogs.map((r, idx) => ({
+    no: idx + 1,
+    userId: String(r['User_ID'] || r['userId'] || '').trim(),
+    member: sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`,
+    groupName: targetGroup,
+    status: normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석'),
+    reason: String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim(),
+    recordId: String(r['Record_ID'] || r['recordId'] || '').trim()
+  }));
+}
+
+async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
+  const groups = await loadSmallGroupList();
+  const profileGroup = normalizeGroupName(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
+  const selectedGroup = normalizeGroupName(groupName) || window._sgWeeklyState.groupName || profileGroup || '소망반';
+  const selectedDate = normalizeDateYMD(dateStr) || window._sgWeeklyState.dateStr || getTodayYmdLocal();
+
+  const sampleUsers = [
+    { User_ID: 'u_hong', 성명: '홍길동', 소속반: '소망반', 직분: '집사' },
+    { User_ID: 'u_yu', 성명: '유관순', 소속반: '소망반', 직분: '성도' },
+    { User_ID: 'u_kang', 성명: '강감찬', 소속반: '소망반', 직분: '성도' }
+  ];
+
+  const sampleLogs = [
+    { Record_ID: 'ATT-SAMPLE-1', 예배일자: selectedDate, User_ID: 'u_hong', 성명: '홍길동', 소속반: '소망반', 출석상태: '출석', 결석사유: '' },
+    { Record_ID: 'ATT-SAMPLE-2', 예배일자: selectedDate, User_ID: 'u_yu', 성명: '유관순', 소속반: '소망반', 출석상태: '결석', 결석사유: '' },
+    { Record_ID: 'ATT-SAMPLE-3', 예배일자: selectedDate, User_ID: 'u_kang', 성명: '강감찬', 소속반: '소망반', 출석상태: '지각', 결석사유: '' }
+  ];
+
+  if (!state?.currentIdToken) {
+    const leaderName = findLeaderForGroup(selectedGroup, groups, sampleUsers);
+    const rows = buildWeeklyAttendanceRows({
+      groupName: selectedGroup,
+      dateStr: selectedDate,
+      usersRows: sampleUsers,
+      logRows: sampleLogs
+    });
+    const nextState = {
+      groupName: selectedGroup,
+      dateStr: selectedDate,
+      leaderName,
+      users: sampleUsers,
+      logs: sampleLogs,
+      rows,
+      isLive: false
+    };
+    window._sgWeeklyState = nextState;
+    return nextState;
+  }
+
+  let usersRows = window._sgWeeklyState.users || [];
+  let logRows = window._sgWeeklyState.logs || [];
+  let isLive = false;
+
+  try {
+    const [usersRes, logsRes] = await Promise.all([
+      callApi('querySheet', { sheetName: 'Users_Master' }),
+      callApi('querySheet', { sheetName: 'Attendance_Log' })
+    ]);
+
+    if (usersRes && usersRes.ok && Array.isArray(usersRes.rows)) {
+      usersRows = usersRes.rows;
+    }
+    if (logsRes && logsRes.ok && Array.isArray(logsRes.rows)) {
+      logRows = logsRes.rows;
+      isLive = true;
+    }
+  } catch (err) {
+    console.warn('[SmallGroupWeeklyAttendanceModule] 데이터 조회 폴백:', err);
+  }
+
+  const leaderName = findLeaderForGroup(selectedGroup, groups, usersRows);
+  const rows = buildWeeklyAttendanceRows({
+    groupName: selectedGroup,
+    dateStr: selectedDate,
+    usersRows,
+    logRows
+  });
+
+  const nextState = {
+    groupName: selectedGroup,
+    dateStr: selectedDate,
+    leaderName,
+    users: usersRows,
+    logs: logRows,
+    rows,
+    isLive
+  };
+  window._sgWeeklyState = nextState;
+  return nextState;
+}
+
+export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) {
+    return `
+      <div class="p-6 text-center text-xs text-gray-500 dark:text-slate-400 border border-dashed border-gray-300 dark:border-slate-700 rounded-xl">
+        선택한 소그룹반에 등록된 반원 명단이 없습니다.
+      </div>
+    `;
+  }
+
+  const renderStatusSelect = (row, idx) => `
+    <select data-row-index="${idx}" name="status_${idx}"
+      class="sg-att-status w-full h-[30px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold">
+      ${ATTENDANCE_STATUS_OPTIONS.map(opt =>
+        `<option value="${escapeHtml(opt)}" ${row.status === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+      ).join('')}
+    </select>
+  `;
+
+  const renderReasonInput = (row, idx) => `
+    <input data-row-index="${idx}" name="reason_${idx}" type="text" value="${escapeHtml(row.reason || '')}"
+      placeholder="결석·지각 사유 입력"
+      class="sg-att-reason w-full h-[30px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
+  `;
+
+  if (isMobile) {
+    return `
+      <div class="space-y-2">
+        ${list.map((r, idx) => `
+          <div class="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-bold text-navy dark:text-gold">
+                <span class="text-gray-400 mr-1">${r.no}.</span>${escapeHtml(r.member)}
+              </div>
+              <div class="w-28">${renderStatusSelect(r, idx)}</div>
+            </div>
+            <div>${renderReasonInput(r, idx)}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
+      <table class="w-full text-xs border-collapse">
+        <thead>
+          <tr class="bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-navy dark:text-white">
+            <th class="p-2.5 text-center font-bold w-14 border-r border-gray-300/70 dark:border-slate-700">NO</th>
+            <th class="p-2.5 text-left font-bold w-36 border-r border-gray-300/70 dark:border-slate-700">성명</th>
+            <th class="p-2.5 text-center font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">출석여부</th>
+            <th class="p-2.5 text-left font-bold">결석사유</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${list.map((r, idx) => `
+            <tr class="border-b border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <td class="p-2 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${r.no}</td>
+              <td class="p-2 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
+              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx)}</td>
+              <td class="p-1.5">${renderReasonInput(r, idx)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
+  const groupName = normalizeGroupName(data?.groupName) || '소망반';
+  const dateStr = normalizeDateYMD(data?.dateStr) || getTodayYmdLocal();
+  const leaderName = String(data?.leaderName || '').trim() || '-';
+  const weekLabel = getQuarterAndWeekLabel(dateStr);
+  const shortDateLabel = formatShortMonthDay(dateStr);
+  const extraGroups = getSmallGroupListSync([]).map(g => g.name);
+
+  const groupSelectHtml = renderSmallGroupSelectHtml({
+    id: 'sg-weekly-group-select',
+    selectedValue: groupName,
+    includeAllOption: false,
+    extraGroups,
+    onchange: 'querySmallGroupWeeklyAttendance()',
+    className: 'h-[32px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 text-xs font-bold text-navy dark:text-gold'
+  });
+
+  return `
+    <div id="sg-weekly-attendance-root" class="space-y-3">
+      <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-2.5 py-1.5 rounded-lg bg-gray-200/90 dark:bg-slate-700 text-xs font-bold text-navy dark:text-white">소그룹</span>
+            ${groupSelectHtml}
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="querySmallGroupWeeklyAttendance()"
+              class="h-[32px] px-3.5 rounded-lg bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white transition">
+              조회
+            </button>
+            <button type="button" onclick="saveSmallGroupWeeklyAttendance()"
+              class="h-[32px] px-3.5 rounded-lg bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-xs font-bold transition">
+              저장
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-2.5 py-1.5 rounded-lg bg-gray-200/90 dark:bg-slate-700 text-xs font-bold text-navy dark:text-white">리더</span>
+            <span id="sg-weekly-leader-text"
+              class="inline-flex items-center h-[32px] px-3 rounded-lg bg-gray-100 dark:bg-slate-800 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-gold">
+              ${escapeHtml(leaderName)}
+            </span>
+            <span id="sg-weekly-week-badge"
+              class="inline-flex items-center h-[32px] px-3 rounded-lg bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white">
+              ${escapeHtml(weekLabel)}
+            </span>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <span id="sg-weekly-short-date"
+              class="inline-flex items-center h-[32px] px-2.5 rounded-lg bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white">
+              ${escapeHtml(shortDateLabel)}
+            </span>
+            <input id="sg-weekly-date-input" type="date" value="${escapeHtml(dateStr)}"
+              onchange="updateSmallGroupWeeklyDateLabels(this.value)"
+              class="h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between px-1 text-[11px] text-gray-500 dark:text-slate-400">
+        <span>반원 기준: Users_Master 소속반 · ${data?.isLive ? '실시간 시트 연동' : '안내 샘플'}</span>
+        <span id="sg-weekly-count-text">총 ${(data?.rows || []).length}명</span>
+      </div>
+
+      <div id="sg-weekly-table-container">
+        ${renderWeeklyAttendanceTableHtml(data?.rows || [], isMobile)}
+      </div>
+    </div>
+  `;
+}
+
+export function updateSmallGroupWeeklyDateLabels(dateStr) {
+  const cleanDate = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+  const weekBadge = document.getElementById('sg-weekly-week-badge');
+  const shortDateEl = document.getElementById('sg-weekly-short-date');
+  if (weekBadge) weekBadge.textContent = getQuarterAndWeekLabel(cleanDate);
+  if (shortDateEl) shortDateEl.textContent = formatShortMonthDay(cleanDate);
+}
+
+export async function querySmallGroupWeeklyAttendance() {
+  const groupVal = document.getElementById('sg-weekly-group-select')?.value || window._sgWeeklyState.groupName || '소망반';
+  const dateVal = document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState.dateStr || getTodayYmdLocal();
+  const container = document.getElementById('sg-weekly-table-container');
+  if (container) {
+    container.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ 반원 출석 현황을 불러오는 중...</div>`;
+  }
+
+  const nextState = await fetchWeeklyAttendanceData({ groupName: groupVal, dateStr: dateVal });
+  const leaderEl = document.getElementById('sg-weekly-leader-text');
+  const weekEl = document.getElementById('sg-weekly-week-badge');
+  const shortDateEl = document.getElementById('sg-weekly-short-date');
+  const countEl = document.getElementById('sg-weekly-count-text');
+
+  if (leaderEl) leaderEl.textContent = nextState.leaderName || '-';
+  if (weekEl) weekEl.textContent = getQuarterAndWeekLabel(nextState.dateStr);
+  if (shortDateEl) shortDateEl.textContent = formatShortMonthDay(nextState.dateStr);
+  if (countEl) countEl.textContent = `총 ${nextState.rows.length}명`;
+  if (container) {
+    container.innerHTML = renderWeeklyAttendanceTableHtml(nextState.rows, getViewMode() === 'MOBILE_COMPACT');
+  }
+}
+
+export async function saveSmallGroupWeeklyAttendance() {
+  const currentRows = window._sgWeeklyState?.rows || [];
+  const groupName = normalizeGroupName(
+    document.getElementById('sg-weekly-group-select')?.value || window._sgWeeklyState?.groupName || '소망반'
+  );
+  const dateStr = normalizeDateYMD(
+    document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState?.dateStr || getTodayYmdLocal()
+  );
+
+  if (!currentRows.length) {
+    alert('저장할 반원 목록이 없습니다.');
+    return;
+  }
+
+  const statusEls = Array.from(document.querySelectorAll('.sg-att-status'));
+  const reasonEls = Array.from(document.querySelectorAll('.sg-att-reason'));
+
+  const payloadItems = currentRows.map((row, idx) => {
+    const status = normalizeAttendanceStatus(statusEls[idx]?.value || row.status);
+    const reason = String(reasonEls[idx]?.value ?? row.reason ?? '').trim();
+    return {
+      ...row,
+      groupName,
+      dateStr,
+      status,
+      reason
+    };
+  });
+
+  if (!state?.currentIdToken) {
+    window._sgWeeklyState.rows = payloadItems;
+    alert(`✅ [시연] ${groupName} (${formatShortMonthDay(dateStr)}) 반원 ${payloadItems.length}명 출석 내용이 반영되었습니다.`);
+    return;
+  }
+
+  const actorName = sanitizeMemberName(state?.currentUserProfile?.name || '리더');
+  let savedCount = 0;
+
+  for (const item of payloadItems) {
+    const res = await callApi('insertRow', {
+      sheetName: 'Attendance_Log',
+      record: {
+        Record_ID: item.recordId || `ATT-${Date.now()}-${item.no}`,
+        '예배일자': dateStr,
+        '예배구분(화/금/안)': '안식일예배',
+        User_ID: item.userId || '',
+        '성명': item.member,
+        '소속반': groupName,
+        '출석상태': item.status,
+        '결석사유': item.reason,
+        '입력자': actorName
+      }
+    });
+    if (res && res.ok) savedCount += 1;
+  }
+
+  alert(`✅ ${groupName} (${formatShortMonthDay(dateStr)}) 출석 ${savedCount}건이 저장되었습니다.`);
+  await querySmallGroupWeeklyAttendance();
+}
+
+if (typeof window !== 'undefined') {
+  window.querySmallGroupWeeklyAttendance = querySmallGroupWeeklyAttendance;
+  window.saveSmallGroupWeeklyAttendance = saveSmallGroupWeeklyAttendance;
+  window.updateSmallGroupWeeklyDateLabels = updateSmallGroupWeeklyDateLabels;
+}
+
+export class SmallGroupWeeklyAttendanceModule extends BaseModule {
+  constructor(opts = {}) {
+    super({
+      menuId: opts.menuId || 'PGM_SMALLGROUP_ATTENDANCE',
+      title: opts.title || '소그룹 주차별 출석 등록·조회',
+      minRole: opts.minRole || 2,
+      viewMode: opts.viewMode || getViewMode(),
+      container: opts.container || null
+    });
+  }
+
+  async fetchData() {
+    return fetchWeeklyAttendanceData();
+  }
+
+  renderDesktop(data) {
+    return renderWeeklyAttendanceViewHtml(data, false);
+  }
+
+  renderMobile(data) {
+    return renderWeeklyAttendanceViewHtml(data, true);
+  }
+}
