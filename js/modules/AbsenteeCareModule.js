@@ -6,7 +6,7 @@ import { BaseModule } from '../core/BaseModule.js';
 import { loadSmallGroupList, getSmallGroupListSync, renderSmallGroupSelectHtml } from './SmallGroupSelectModule.js';
 import { normalizeDateYMD, getQuarterAndWeekLabel, formatSabbathShortLabel } from './SmallGroupWeeklyAttendanceModule.js';
 
-const CARE_STATUS_OPTIONS = ['미확인', '연락완료', '방문예정', '완료'];
+const CARE_STATUS_OPTIONS = ['미확인', '연락완료', '방문예정', '출석전환', '완료'];
 const ABSENTEE_SHEET_NAME = 'Absentee_Care';
 
 function escapeHtml(str) {
@@ -175,6 +175,7 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
 
 function getCareBadgeClass(status) {
   if (status === '완료') return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300';
+  if (status === '출석전환') return 'bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300';
   if (status === '연락완료') return 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300';
   if (status === '방문예정') return 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-gold';
   return 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300';
@@ -277,7 +278,7 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
   const extraGroups = getSmallGroupListSync([]).map(g => g.name);
 
   const pendingCount = filteredRows.filter(r => r.careStatus === '미확인').length;
-  const doneCount = filteredRows.filter(r => r.careStatus === '완료').length;
+  const doneCount = filteredRows.filter(r => r.careStatus === '완료' || r.careStatus === '출석전환').length;
 
   const groupSelectHtml = renderSmallGroupSelectHtml({
     id: 'abs-care-group-select',
@@ -323,7 +324,7 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
       <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
         <span>선교회장·리더 결석생 돌봄 · ${data?.isLive ? '실시간 연동' : '샘플'}</span>
         <span id="abs-care-summary-text" class="font-semibold">
-          총 ${filteredRows.length}명 (미확인 ${pendingCount} · 완료 ${doneCount})
+          총 ${filteredRows.length}명 (미확인 ${pendingCount} · 완료/전환 ${doneCount})
         </span>
       </div>
 
@@ -352,10 +353,10 @@ export async function queryAbsenteeCareList() {
 
   const filtered = nextState.filteredRows || [];
   const pendingCount = filtered.filter(r => r.careStatus === '미확인').length;
-  const doneCount = filtered.filter(r => r.careStatus === '완료').length;
+  const doneCount = filtered.filter(r => r.careStatus === '완료' || r.careStatus === '출석전환').length;
   const summaryEl = document.getElementById('abs-care-summary-text');
   if (summaryEl) {
-    summaryEl.textContent = `총 ${filtered.length}명 (미확인 ${pendingCount} · 완료 ${doneCount})`;
+    summaryEl.textContent = `총 ${filtered.length}명 (미확인 ${pendingCount} · 완료/전환 ${doneCount})`;
   }
   if (container) {
     container.innerHTML = renderAbsenteeCareListHtml(filtered, getViewMode() === 'MOBILE_COMPACT');
