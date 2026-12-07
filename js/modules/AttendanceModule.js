@@ -4,6 +4,8 @@ import { callApi } from '../core/api.js';
 import { BaseModule } from '../core/BaseModule.js';
 import { loadSmallGroupList, renderSmallGroupSelectHtml } from './SmallGroupSelectModule.js';
 
+const USERS_GROUP_CACHE_KEY = 'dsc_users_group_map_v1';
+
 function getTodayYmdLocal() {
   const now = new Date();
   const y = now.getFullYear();
@@ -60,6 +62,102 @@ export function getAttendanceRowShadeClass(rawDate) {
 
 window._attendanceAllRecords = [];
 window._attendanceIsLive = false;
+window._usersGroupLookup = window._usersGroupLookup || { byId: {}, byName: {} };
+
+function normalizeGroupName(val) {
+  const s = String(val || '').trim();
+  if (!s || s === '-' || s === '미지정') return '';
+  return s;
+}
+
+function buildUsersGroupLookup(rows = []) {
+  const byId = {};
+  const byName = {};
+
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    const groupName = normalizeGroupName(
+      r['소속반(1~9반)'] || r['소속반'] || r['소그룹반'] || r['반명'] || r.groupName || ''
+    );
+    if (!groupName) return;
+
+    const userId = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+    const email = String(r['Google_Email'] || r['email'] || '').trim().toLowerCase();
+    const emailPrefix = email.includes('@') ? email.split('@')[0].trim() : '';
+    const memberName = sanitizeMemberName(r['성명'] || r['이름'] || r['name'] || '').trim();
+
+    if (userId) byId[userId] = groupName;
+    if (email) byId[email] = groupName;
+    if (emailPrefix) byId[emailPrefix] = groupName;
+    if (memberName && memberName !== '성도') {
+      byName[memberName] = groupName;
+    }
+  });
+
+  return { byId, byName };
+}
+
+function readCachedUsersGroupLookup() {
+  try {
+    const raw = localStorage.getItem(USERS_GROUP_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && parsed.byId && parsed.byName) {
+      return parsed;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeCachedUsersGroupLookup(lookup) {
+  try {
+    localStorage.setItem(USERS_GROUP_CACHE_KEY, JSON.stringify(lookup));
+  } catch (e) {}
+}
+
+export async function loadUsersGroupLookup() {
+  const cached = readCachedUsersGroupLookup();
+  if (cached) {
+    window._usersGroupLookup = cached;
+  }
+
+  if (!state?.currentIdToken) {
+    return window._usersGroupLookup;
+  }
+
+  try {
+    const res = await callApi('querySheet', { sheetName: 'Users_Master' });
+    const rows = res && res.ok && Array.isArray(res.rows)
+      ? res.rows
+      : (Array.isArray(res?.data) ? res.data : []);
+
+    if (rows.length) {
+      const built = buildUsersGroupLookup(rows);
+      window._usersGroupLookup = built;
+      writeCachedUsersGroupLookup(built);
+      return built;
+    }
+  } catch (err) {
+    console.warn('[AttendanceModule] Users_Master 소속반 조회 폴백:', err);
+  }
+
+  return window._usersGroupLookup;
+}
+
+function resolveSyncedGroupName(rawUserId, rawMemberName, fallbackGroupNo, lookup = window._usersGroupLookup) {
+  const idKey = String(rawUserId || '').trim().toLowerCase();
+  const idPrefix = idKey.includes('@') ? idKey.split('@')[0].trim() : idKey;
+  const nameKey = sanitizeMemberName(rawMemberName || '').trim();
+
+  if (idKey && lookup?.byId?.[idKey]) return lookup.byId[idKey];
+  if (idPrefix && lookup?.byId?.[idPrefix]) return lookup.byId[idPrefix];
+  if (nameKey && nameKey !== '성도' && lookup?.byName?.[nameKey]) return lookup.byName[nameKey];
+
+  const fallback = normalizeGroupName(fallbackGroupNo);
+  return fallback || '미지정';
+}
 
 /**
  * 향후 출석현황조회 권한 정책 훅 (전환기 기본: 전체 반 열람 허용)
@@ -244,16 +342,22 @@ async function fetchAttendanceLogRows() {
   try {
     const res = await callApi('querySheet', { sheetName: 'Attendance_Log' });
     if (res && res.ok && Array.isArray(res.rows) && res.rows.length) {
-      const mapped = res.rows.map(r => ({
-        recordId: r['Record_ID'] || r['recordId'] || '-',
-        date: r['예배일자'] || r['일자'] || r['출석일'] || r['date'] || '-',
-        service: r['예배구분(화/금/안)'] || r['예배구분'] || r['service'] || '안식일예배',
-        userId: r['User_ID'] || r['userId'] || '-',
-        member: sanitizeMemberName(r['성명'] || r['이름'] || r['member'] || '성도'),
-        groupNo: String(r['소속반'] || r['소그룹반'] || r['반'] || r['groupNo'] || '-').trim() || '-',
-        status: r['출석상태'] || r['status'] || '출석',
-        enteredBy: r['입력자'] || r['enteredBy'] || '-'
-      }));
+      const lookup = window._usersGroupLookup || { byId: {}, byName: {} };
+      const mapped = res.rows.map(r => {
+        const userId = r['User_ID'] || r['userId'] || '-';
+        const memberName = sanitizeMemberName(r['성명'] || r['이름'] || r['member'] || '성도');
+        const rawGroup = r['소속반'] || r['소그룹반'] || r['반'] || r['groupNo'] || '-';
+        return {
+          recordId: r['Record_ID'] || r['recordId'] || '-',
+          date: r['예배일자'] || r['일자'] || r['출석일'] || r['date'] || '-',
+          service: r['예배구분(화/금/안)'] || r['예배구분'] || r['service'] || '안식일예배',
+          userId,
+          member: memberName,
+          groupNo: resolveSyncedGroupName(userId, memberName, rawGroup, lookup),
+          status: r['출석상태'] || r['status'] || '출석',
+          enteredBy: r['입력자'] || r['enteredBy'] || '-'
+        };
+      });
       window._attendanceAllRecords = mapped;
       window._attendanceIsLive = true;
       return { records: mapped, isLive: true };
@@ -275,7 +379,7 @@ function renderCheckFormHtml() {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="font-bold text-navy dark:text-gold text-xs">✅ 화요·금요·안식일 모바일 출석체크</span>
         <span class="text-[11px] text-gray-500 dark:text-slate-400">
-          ${canProxyRegister ? '직원+ 권한: 성명 기준 소속반 자동매칭·대리 출석 지원' : '성명 기준 소속반 자동매칭 (Attendance_Log 연동)'}
+          ${canProxyRegister ? '직원+ 권한: 사용자 출석 기록 및 대리 출석 지원' : '사용자 출석 기록 (소속반은 사용자관리 기준 동기화)'}
         </span>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
@@ -304,7 +408,7 @@ function renderCheckFormHtml() {
         <div class="p-3 rounded-lg bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label class="block text-[11px] font-bold text-amber-900 dark:text-gold mb-1">
-              👵 대리 등록 대상 성명 (입력 시 소속반 자동매칭)
+              👵 대리 등록 대상 성명
             </label>
             <input id="att-proxy-name" type="text" name="대상성명" placeholder="비워두면 본인(${selfName})으로 등록"
               class="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs" />
@@ -405,7 +509,7 @@ export class AttendanceCheckModule extends BaseModule {
   }
 
   async fetchData() {
-    await loadSmallGroupList();
+    await Promise.all([loadSmallGroupList(), loadUsersGroupLookup()]);
     return { ready: true };
   }
 
@@ -431,7 +535,7 @@ export class AttendanceInquiryModule extends BaseModule {
   }
 
   async fetchData() {
-    await loadSmallGroupList();
+    await Promise.all([loadSmallGroupList(), loadUsersGroupLookup()]);
     return fetchAttendanceLogRows();
   }
 
@@ -445,7 +549,7 @@ export class AttendanceInquiryModule extends BaseModule {
       <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2 px-1">
           <div class="text-[11px] text-gray-500 dark:text-slate-400">
-            소그룹반('소속반') 기준 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
+            소그룹반(Users_Master 기준) 조회 · ${data.isLive ? 'Attendance_Log 실시간 연동' : '안내 샘플'} · 권한정책: ${policy.canViewAllGroups ? '전체 반 열람(전환기)' : '제한 반 열람'}
           </div>
           <button type="button" onclick="openServiceById('PGM_WOR_ATT')"
             class="text-[11px] font-bold text-navy dark:text-gold hover:underline">
@@ -485,7 +589,7 @@ export class AttendanceModule extends BaseModule {
   }
 
   async fetchData() {
-    await loadSmallGroupList();
+    await Promise.all([loadSmallGroupList(), loadUsersGroupLookup()]);
     return fetchAttendanceLogRows();
   }
 
