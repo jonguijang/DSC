@@ -613,7 +613,6 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
   const sabbathYmd = snapToSabbathYMD(data?.dateStr || getTodayYmdLocal());
   const leaderName = String(data?.leaderName || '').trim() || '-';
   const weekLabel = getQuarterAndWeekLabel(sabbathYmd);
-  const sabbathShortLabel = formatSabbathShortLabel(sabbathYmd);
   const extraGroups = getSmallGroupListSync([]).map(g => g.name);
 
   const anchorSabbath = snapToSabbathYMD(getTodayYmdLocal());
@@ -665,13 +664,6 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
               class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white">
               ${escapeHtml(weekLabel)}
             </span>
-          </div>
-
-          <div class="flex items-center gap-1">
-            <span id="sg-weekly-short-date"
-              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white">
-              ${escapeHtml(sabbathShortLabel)}
-            </span>
             <input id="sg-weekly-date-input" type="date" value="${escapeHtml(sabbathYmd)}"
               onchange="onSmallGroupWeeklyDateChange(this.value)"
               class="h-[26px] px-1.5 rounded-md border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
@@ -699,12 +691,10 @@ export function onSmallGroupWeeklyDateChange(dateStr) {
   const sabbathYmd = snapToSabbathYMD(dateStr);
   const dateInput = document.getElementById('sg-weekly-date-input');
   const weekBadge = document.getElementById('sg-weekly-week-badge');
-  const shortDateEl = document.getElementById('sg-weekly-short-date');
   if (dateInput && dateInput.value !== sabbathYmd) {
     dateInput.value = sabbathYmd;
   }
   if (weekBadge) weekBadge.textContent = getQuarterAndWeekLabel(sabbathYmd);
-  if (shortDateEl) shortDateEl.textContent = formatSabbathShortLabel(sabbathYmd);
   if (window._sgWeeklyState) {
     window._sgWeeklyState.dateStr = sabbathYmd;
   }
@@ -729,14 +719,12 @@ export async function querySmallGroupWeeklyAttendance() {
   const nextState = await fetchWeeklyAttendanceData({ groupName: groupVal, dateStr: sabbathVal });
   const leaderEl = document.getElementById('sg-weekly-leader-text');
   const weekEl = document.getElementById('sg-weekly-week-badge');
-  const shortDateEl = document.getElementById('sg-weekly-short-date');
   const countEl = document.getElementById('sg-weekly-count-text');
   const badgeEl = document.getElementById('sg-weekly-work-badge');
   const hintEl = document.getElementById('sg-weekly-policy-hint');
 
   if (leaderEl) leaderEl.textContent = nextState.leaderName || '-';
   if (weekEl) weekEl.textContent = getQuarterAndWeekLabel(nextState.dateStr);
-  if (shortDateEl) shortDateEl.textContent = formatSabbathShortLabel(nextState.dateStr);
   if (countEl) countEl.textContent = `총 ${nextState.rows.length}명`;
   if (badgeEl) {
     const tempWrap = document.createElement('div');
