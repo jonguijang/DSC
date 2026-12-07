@@ -155,10 +155,11 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
   dateLogs.forEach(r => {
     const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
     const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
+    const status = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
     const entry = {
       recordId: String(r['Record_ID'] || r['recordId'] || '').trim(),
-      status: normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석'),
-      reason: String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim(),
+      status,
+      reason: status === '결석' ? String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim() : '',
       userId: String(r['User_ID'] || r['userId'] || '').trim(),
       member: mName
     };
@@ -170,13 +171,14 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
     return members.map((m, idx) => {
       const uidKey = String(m.userId || '').trim().toLowerCase();
       const matchedLog = (uidKey && logByUserId.get(uidKey)) || logByName.get(m.name) || null;
+      const status = matchedLog ? matchedLog.status : '출석';
       return {
         no: idx + 1,
         userId: m.userId || matchedLog?.userId || '',
         member: m.name,
         groupName: targetGroup,
-        status: matchedLog ? matchedLog.status : '출석',
-        reason: matchedLog ? matchedLog.reason : '',
+        status,
+        reason: status === '결석' ? (matchedLog?.reason || '') : '',
         recordId: matchedLog?.recordId || ''
       };
     });
@@ -187,15 +189,18 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
     return !rGroup || rGroup === targetGroup;
   });
 
-  return groupMatchedLogs.map((r, idx) => ({
-    no: idx + 1,
-    userId: String(r['User_ID'] || r['userId'] || '').trim(),
-    member: sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`,
-    groupName: targetGroup,
-    status: normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석'),
-    reason: String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim(),
-    recordId: String(r['Record_ID'] || r['recordId'] || '').trim()
-  }));
+  return groupMatchedLogs.map((r, idx) => {
+    const status = normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
+    return {
+      no: idx + 1,
+      userId: String(r['User_ID'] || r['userId'] || '').trim(),
+      member: sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`,
+      groupName: targetGroup,
+      status,
+      reason: status === '결석' ? String(r['결석사유'] || r['사유'] || r['비고'] || r.reason || '').trim() : '',
+      recordId: String(r['Record_ID'] || r['recordId'] || '').trim()
+    };
+  });
 }
 
 async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
@@ -279,45 +284,78 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
   return nextState;
 }
 
+export function onSmallGroupStatusChange(idx, newStatus) {
+  const status = normalizeAttendanceStatus(newStatus);
+  const isAbsent = status === '결석';
+  const reasonEl = document.querySelector(`.sg-att-reason[data-row-index="${idx}"]`);
+  if (!reasonEl) return;
+
+  reasonEl.disabled = !isAbsent;
+  if (!isAbsent) {
+    reasonEl.value = '';
+    reasonEl.placeholder = '결석 선택 시 입력';
+    reasonEl.className = 'sg-att-reason w-full h-[26px] px-2 rounded border border-gray-200 dark:border-slate-700 bg-gray-100/80 dark:bg-slate-800/60 text-gray-400 dark:text-slate-500 text-[11px] cursor-not-allowed';
+  } else {
+    reasonEl.placeholder = '결석사유 입력';
+    reasonEl.className = 'sg-att-reason w-full h-[26px] px-2 rounded border border-amber-400 dark:border-gold bg-white dark:bg-slate-900 text-navy dark:text-white text-[11px] focus:outline-none';
+    reasonEl.focus();
+  }
+}
+
 export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
   const list = Array.isArray(rows) ? rows : [];
   if (!list.length) {
     return `
-      <div class="p-6 text-center text-xs text-gray-500 dark:text-slate-400 border border-dashed border-gray-300 dark:border-slate-700 rounded-xl">
+      <div class="p-4 text-center text-xs text-gray-500 dark:text-slate-400 border border-dashed border-gray-300 dark:border-slate-700 rounded-xl">
         선택한 소그룹반에 등록된 반원 명단이 없습니다.
       </div>
     `;
   }
 
-  const renderStatusSelect = (row, idx) => `
+  const renderStatusSelect = (row, idx, compact = false) => `
     <select data-row-index="${idx}" name="status_${idx}"
-      class="sg-att-status w-full h-[30px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold">
+      onchange="onSmallGroupStatusChange(${idx}, this.value)"
+      class="sg-att-status w-full ${compact ? 'h-[26px] px-1.5 text-[11px]' : 'h-[28px] px-2 text-xs'} rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold">
       ${ATTENDANCE_STATUS_OPTIONS.map(opt =>
         `<option value="${escapeHtml(opt)}" ${row.status === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
       ).join('')}
     </select>
   `;
 
-  const renderReasonInput = (row, idx) => `
-    <input data-row-index="${idx}" name="reason_${idx}" type="text" value="${escapeHtml(row.reason || '')}"
-      placeholder="결석·지각 사유 입력"
-      class="sg-att-reason w-full h-[30px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
-  `;
+  const renderReasonInput = (row, idx, compact = false) => {
+    const isAbsent = row.status === '결석';
+    const heightCls = compact ? 'h-[26px] text-[11px]' : 'h-[28px] text-xs';
+    const activeCls = isAbsent
+      ? `sg-att-reason w-full ${heightCls} px-2 rounded border border-amber-400 dark:border-gold bg-white dark:bg-slate-900 text-navy dark:text-white focus:outline-none`
+      : `sg-att-reason w-full ${heightCls} px-2 rounded border border-gray-200 dark:border-slate-700 bg-gray-100/80 dark:bg-slate-800/60 text-gray-400 dark:text-slate-500 cursor-not-allowed`;
+    return `
+      <input data-row-index="${idx}" name="reason_${idx}" type="text"
+        value="${escapeHtml(isAbsent ? (row.reason || '') : '')}"
+        ${isAbsent ? '' : 'disabled'}
+        placeholder="${isAbsent ? '결석사유 입력' : '결석 선택 시 입력'}"
+        class="${activeCls}" />
+    `;
+  };
 
   if (isMobile) {
     return `
-      <div class="space-y-2">
-        ${list.map((r, idx) => `
-          <div class="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2 text-xs">
-            <div class="flex items-center justify-between gap-2">
-              <div class="font-bold text-navy dark:text-gold">
-                <span class="text-gray-400 mr-1">${r.no}.</span>${escapeHtml(r.member)}
+      <div class="border border-gray-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
+        <div class="grid grid-cols-12 items-center px-2 py-1.5 bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-[11px] font-bold text-navy dark:text-white">
+          <div class="col-span-4 truncate">반원</div>
+          <div class="col-span-3 text-center">출석여부</div>
+          <div class="col-span-5 pl-1.5">결석사유</div>
+        </div>
+        <div class="divide-y divide-gray-200/80 dark:divide-slate-800">
+          ${list.map((r, idx) => `
+            <div class="grid grid-cols-12 items-center gap-1 px-2 py-1 text-[11px]">
+              <div class="col-span-4 font-semibold text-navy dark:text-white truncate">
+                <span class="text-gray-400 mr-0.5">${r.no}.</span>${escapeHtml(r.member)}
               </div>
-              <div class="w-28">${renderStatusSelect(r, idx)}</div>
+              <div class="col-span-3">${renderStatusSelect(r, idx, true)}</div>
+              <div class="col-span-5 pl-0.5">${renderReasonInput(r, idx, true)}</div>
             </div>
-            <div>${renderReasonInput(r, idx)}</div>
-          </div>
-        `).join('')}
+          `).join('')}
+        </div>
       </div>
     `;
   }
@@ -327,19 +365,19 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
       <table class="w-full text-xs border-collapse">
         <thead>
           <tr class="bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-navy dark:text-white">
-            <th class="p-2.5 text-center font-bold w-14 border-r border-gray-300/70 dark:border-slate-700">NO</th>
-            <th class="p-2.5 text-left font-bold w-36 border-r border-gray-300/70 dark:border-slate-700">성명</th>
-            <th class="p-2.5 text-center font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">출석여부</th>
-            <th class="p-2.5 text-left font-bold">결석사유</th>
+            <th class="p-2 text-center font-bold w-14 border-r border-gray-300/70 dark:border-slate-700">NO</th>
+            <th class="p-2 text-left font-bold w-36 border-r border-gray-300/70 dark:border-slate-700">성명</th>
+            <th class="p-2 text-center font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">출석여부</th>
+            <th class="p-2 text-left font-bold">결석사유</th>
           </tr>
         </thead>
         <tbody>
           ${list.map((r, idx) => `
             <tr class="border-b border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <td class="p-2 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${r.no}</td>
-              <td class="p-2 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
-              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx)}</td>
-              <td class="p-1.5">${renderReasonInput(r, idx)}</td>
+              <td class="p-1.5 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${r.no}</td>
+              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
+              <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx, false)}</td>
+              <td class="p-1">${renderReasonInput(r, idx, false)}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -362,57 +400,57 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
     includeAllOption: false,
     extraGroups,
     onchange: 'querySmallGroupWeeklyAttendance()',
-    className: 'h-[32px] px-2.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 text-xs font-bold text-navy dark:text-gold'
+    className: 'h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold'
   });
 
   return `
-    <div id="sg-weekly-attendance-root" class="space-y-3">
-      <div class="p-3 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="px-2.5 py-1.5 rounded-lg bg-gray-200/90 dark:bg-slate-700 text-xs font-bold text-navy dark:text-white">소그룹</span>
+    <div id="sg-weekly-attendance-root" class="space-y-2">
+      <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex items-center gap-1">
+            <span class="px-2 py-1 rounded-md bg-gray-200/90 dark:bg-slate-700 text-[11px] font-bold text-navy dark:text-white">소그룹</span>
             ${groupSelectHtml}
           </div>
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1">
             <button type="button" onclick="querySmallGroupWeeklyAttendance()"
-              class="h-[32px] px-3.5 rounded-lg bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white transition">
+              class="h-[28px] px-2.5 rounded-md bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-[11px] font-bold text-navy dark:text-white transition">
               조회
             </button>
             <button type="button" onclick="saveSmallGroupWeeklyAttendance()"
-              class="h-[32px] px-3.5 rounded-lg bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-xs font-bold transition">
+              class="h-[28px] px-2.5 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold transition">
               저장
             </button>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="px-2.5 py-1.5 rounded-lg bg-gray-200/90 dark:bg-slate-700 text-xs font-bold text-navy dark:text-white">리더</span>
+        <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+          <div class="flex flex-wrap items-center gap-1">
+            <span class="px-2 py-0.5 rounded-md bg-gray-200/90 dark:bg-slate-700 font-bold text-navy dark:text-white">리더</span>
             <span id="sg-weekly-leader-text"
-              class="inline-flex items-center h-[32px] px-3 rounded-lg bg-gray-100 dark:bg-slate-800 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-gold">
+              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-100 dark:bg-slate-800 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-gold">
               ${escapeHtml(leaderName)}
             </span>
             <span id="sg-weekly-week-badge"
-              class="inline-flex items-center h-[32px] px-3 rounded-lg bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white">
+              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white">
               ${escapeHtml(weekLabel)}
             </span>
           </div>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1">
             <span id="sg-weekly-short-date"
-              class="inline-flex items-center h-[32px] px-2.5 rounded-lg bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 text-xs font-bold text-navy dark:text-white">
+              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white">
               ${escapeHtml(shortDateLabel)}
             </span>
             <input id="sg-weekly-date-input" type="date" value="${escapeHtml(dateStr)}"
               onchange="updateSmallGroupWeeklyDateLabels(this.value)"
-              class="h-[32px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs" />
+              class="h-[26px] px-1.5 rounded-md border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
           </div>
         </div>
       </div>
 
-      <div class="flex items-center justify-between px-1 text-[11px] text-gray-500 dark:text-slate-400">
-        <span>반원 기준: Users_Master 소속반 · ${data?.isLive ? '실시간 시트 연동' : '안내 샘플'}</span>
-        <span id="sg-weekly-count-text">총 ${(data?.rows || []).length}명</span>
+      <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
+        <span>반원 기준: Users_Master · ${data?.isLive ? '실시간 연동' : '샘플'} · 결석 시 사유 입력</span>
+        <span id="sg-weekly-count-text" class="font-semibold">총 ${(data?.rows || []).length}명</span>
       </div>
 
       <div id="sg-weekly-table-container">
@@ -435,7 +473,7 @@ export async function querySmallGroupWeeklyAttendance() {
   const dateVal = document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState.dateStr || getTodayYmdLocal();
   const container = document.getElementById('sg-weekly-table-container');
   if (container) {
-    container.innerHTML = `<div class="py-6 text-center text-xs text-gray-500">⏳ 반원 출석 현황을 불러오는 중...</div>`;
+    container.innerHTML = `<div class="py-5 text-center text-xs text-gray-500">⏳ 반원 출석 현황을 불러오는 중...</div>`;
   }
 
   const nextState = await fetchWeeklyAttendanceData({ groupName: groupVal, dateStr: dateVal });
@@ -472,7 +510,7 @@ export async function saveSmallGroupWeeklyAttendance() {
 
   const payloadItems = currentRows.map((row, idx) => {
     const status = normalizeAttendanceStatus(statusEls[idx]?.value || row.status);
-    const reason = String(reasonEls[idx]?.value ?? row.reason ?? '').trim();
+    const reason = status === '결석' ? String(reasonEls[idx]?.value ?? row.reason ?? '').trim() : '';
     return {
       ...row,
       groupName,
@@ -517,6 +555,7 @@ if (typeof window !== 'undefined') {
   window.querySmallGroupWeeklyAttendance = querySmallGroupWeeklyAttendance;
   window.saveSmallGroupWeeklyAttendance = saveSmallGroupWeeklyAttendance;
   window.updateSmallGroupWeeklyDateLabels = updateSmallGroupWeeklyDateLabels;
+  window.onSmallGroupStatusChange = onSmallGroupStatusChange;
 }
 
 export class SmallGroupWeeklyAttendanceModule extends BaseModule {
