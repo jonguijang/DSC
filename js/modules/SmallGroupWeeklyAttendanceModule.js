@@ -15,12 +15,26 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function getTodayYmdLocal() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+function formatYmdFromDate(dt) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function parseYmdToDate(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || '').trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(year, month - 1, day);
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) return null;
+  return dt;
+}
+
+function getTodayYmdLocal() {
+  return formatYmdFromDate(new Date());
 }
 
 export function normalizeDateYMD(rawDate) {
@@ -32,32 +46,46 @@ export function normalizeDateYMD(rawDate) {
   }
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
-    const y = parsed.getFullYear();
-    const m = String(parsed.getMonth() + 1).padStart(2, '0');
-    const d = String(parsed.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return formatYmdFromDate(parsed);
   }
   return str.slice(0, 10);
 }
 
-export function getQuarterAndWeekLabel(dateStr) {
-  const ymd = normalizeDateYMD(dateStr) || getTodayYmdLocal();
-  const [yStr, mStr, dStr] = ymd.split('-');
-  const year = Number(yStr);
-  const month = Number(mStr);
-  const day = Number(dStr);
-  const quarter = Math.floor((month - 1) / 3) + 1;
-  const quarterStart = new Date(year, (quarter - 1) * 3, 1);
-  const current = new Date(year, month - 1, day);
-  const diffDays = Math.max(0, Math.floor((current - quarterStart) / 86400000));
-  const weekNo = Math.floor(diffDays / 7) + 1;
-  return `${year}년${quarter}기 ${weekNo}주차`;
+/**
+ * 선택한 날짜 기준으로 안식일(토요일)을 반환합니다.
+ * - 토요일(day === 6)이면 해당 날짜 유지
+ * - 그 외 요일이면 다가오는 토요일로 스냅 (예: 12/7 월 -> 12/12 토, 12/13 일 -> 12/19 토)
+ */
+export function snapToSabbathYMD(rawDate) {
+  const baseStr = normalizeDateYMD(rawDate) || getTodayYmdLocal();
+  const dt = parseYmdToDate(baseStr) || new Date();
+  const day = dt.getDay(); // 0:일 ~ 6:토
+  const diffToSat = day === 6 ? 0 : (6 - day);
+  const sabbathDt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + diffToSat);
+  return formatYmdFromDate(sabbathDt);
 }
 
-export function formatShortMonthDay(dateStr) {
-  const ymd = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+/**
+ * 분기(1~3월: 1기, 4~6월: 2기, 7~9월: 3기, 10~12월: 4기) 및 기별 주차 라벨 반환
+ * 예: 10월3일 -> 4기1주차, 10월31일 -> 4기5주차
+ */
+export function getQuarterAndWeekLabel(dateStr) {
+  const ymd = snapToSabbathYMD(dateStr);
+  const dt = parseYmdToDate(ymd) || new Date();
+  const year = dt.getFullYear();
+  const month = dt.getMonth() + 1;
+  const quarter = Math.floor((month - 1) / 3) + 1;
+  const quarterStart = new Date(year, (quarter - 1) * 3, 1);
+  const current = new Date(year, dt.getMonth(), dt.getDate());
+  const diffDays = Math.max(0, Math.floor((current - quarterStart) / 86400000));
+  const weekNo = Math.floor(diffDays / 7) + 1;
+  return `${quarter}기${weekNo}주차`;
+}
+
+export function formatSabbathShortLabel(dateStr) {
+  const ymd = snapToSabbathYMD(dateStr);
   const [, mStr, dStr] = ymd.split('-');
-  return `${Number(mStr)}월${Number(dStr)}일`;
+  return `${Number(mStr)}월${Number(dStr)}일(안)`;
 }
 
 function normalizeGroupName(val) {
@@ -75,7 +103,7 @@ function normalizeAttendanceStatus(rawStatus) {
 
 window._sgWeeklyState = window._sgWeeklyState || {
   groupName: '소망반',
-  dateStr: getTodayYmdLocal(),
+  dateStr: snapToSabbathYMD(getTodayYmdLocal()),
   leaderName: '',
   members: [],
   logs: [],
@@ -141,7 +169,7 @@ function extractMembersByGroup(usersRows = [], groupName = '') {
 
 function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows }) {
   const targetGroup = normalizeGroupName(groupName) || '소망반';
-  const targetDate = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+  const targetDate = snapToSabbathYMD(dateStr);
   const members = extractMembersByGroup(usersRows, targetGroup);
 
   const dateLogs = (Array.isArray(logRows) ? logRows : []).filter(r => {
@@ -207,7 +235,7 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
   const groups = await loadSmallGroupList();
   const profileGroup = normalizeGroupName(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
   const selectedGroup = normalizeGroupName(groupName) || window._sgWeeklyState.groupName || profileGroup || '소망반';
-  const selectedDate = normalizeDateYMD(dateStr) || window._sgWeeklyState.dateStr || getTodayYmdLocal();
+  const selectedDate = snapToSabbathYMD(dateStr || window._sgWeeklyState.dateStr || getTodayYmdLocal());
 
   const sampleUsers = [
     { User_ID: 'u_hong', 성명: '홍길동', 소속반: '소망반', 직분: '집사' },
@@ -388,10 +416,10 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
 
 export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
   const groupName = normalizeGroupName(data?.groupName) || '소망반';
-  const dateStr = normalizeDateYMD(data?.dateStr) || getTodayYmdLocal();
+  const sabbathYmd = snapToSabbathYMD(data?.dateStr || getTodayYmdLocal());
   const leaderName = String(data?.leaderName || '').trim() || '-';
-  const weekLabel = getQuarterAndWeekLabel(dateStr);
-  const shortDateLabel = formatShortMonthDay(dateStr);
+  const weekLabel = getQuarterAndWeekLabel(sabbathYmd);
+  const sabbathShortLabel = formatSabbathShortLabel(sabbathYmd);
   const extraGroups = getSmallGroupListSync([]).map(g => g.name);
 
   const groupSelectHtml = renderSmallGroupSelectHtml({
@@ -405,6 +433,7 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
 
   return `
     <div id="sg-weekly-attendance-root" class="space-y-2">
+      <!-- 상단 제어 메뉴 -->
       <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-1.5">
           <div class="flex items-center gap-1">
@@ -439,17 +468,17 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
           <div class="flex items-center gap-1">
             <span id="sg-weekly-short-date"
               class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white">
-              ${escapeHtml(shortDateLabel)}
+              ${escapeHtml(sabbathShortLabel)}
             </span>
-            <input id="sg-weekly-date-input" type="date" value="${escapeHtml(dateStr)}"
-              onchange="updateSmallGroupWeeklyDateLabels(this.value)"
+            <input id="sg-weekly-date-input" type="date" value="${escapeHtml(sabbathYmd)}"
+              onchange="onSmallGroupWeeklyDateChange(this.value)"
               class="h-[26px] px-1.5 rounded-md border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
           </div>
         </div>
       </div>
 
       <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span>반원 기준: Users_Master · ${data?.isLive ? '실시간 연동' : '샘플'} · 결석 시 사유 입력</span>
+        <span>안식일(토) 자동선택 · ${data?.isLive ? '실시간 연동' : '샘플'} · 결석 시 사유 입력</span>
         <span id="sg-weekly-count-text" class="font-semibold">총 ${(data?.rows || []).length}명</span>
       </div>
 
@@ -460,23 +489,37 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
   `;
 }
 
-export function updateSmallGroupWeeklyDateLabels(dateStr) {
-  const cleanDate = normalizeDateYMD(dateStr) || getTodayYmdLocal();
+export function onSmallGroupWeeklyDateChange(dateStr) {
+  const sabbathYmd = snapToSabbathYMD(dateStr);
+  const dateInput = document.getElementById('sg-weekly-date-input');
   const weekBadge = document.getElementById('sg-weekly-week-badge');
   const shortDateEl = document.getElementById('sg-weekly-short-date');
-  if (weekBadge) weekBadge.textContent = getQuarterAndWeekLabel(cleanDate);
-  if (shortDateEl) shortDateEl.textContent = formatShortMonthDay(cleanDate);
+  if (dateInput && dateInput.value !== sabbathYmd) {
+    dateInput.value = sabbathYmd;
+  }
+  if (weekBadge) weekBadge.textContent = getQuarterAndWeekLabel(sabbathYmd);
+  if (shortDateEl) shortDateEl.textContent = formatSabbathShortLabel(sabbathYmd);
+  if (window._sgWeeklyState) {
+    window._sgWeeklyState.dateStr = sabbathYmd;
+  }
 }
 
 export async function querySmallGroupWeeklyAttendance() {
   const groupVal = document.getElementById('sg-weekly-group-select')?.value || window._sgWeeklyState.groupName || '소망반';
-  const dateVal = document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState.dateStr || getTodayYmdLocal();
+  const rawDateVal = document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState.dateStr || getTodayYmdLocal();
+  const sabbathVal = snapToSabbathYMD(rawDateVal);
+
+  const dateInput = document.getElementById('sg-weekly-date-input');
+  if (dateInput && dateInput.value !== sabbathVal) {
+    dateInput.value = sabbathVal;
+  }
+
   const container = document.getElementById('sg-weekly-table-container');
   if (container) {
     container.innerHTML = `<div class="py-5 text-center text-xs text-gray-500">⏳ 반원 출석 현황을 불러오는 중...</div>`;
   }
 
-  const nextState = await fetchWeeklyAttendanceData({ groupName: groupVal, dateStr: dateVal });
+  const nextState = await fetchWeeklyAttendanceData({ groupName: groupVal, dateStr: sabbathVal });
   const leaderEl = document.getElementById('sg-weekly-leader-text');
   const weekEl = document.getElementById('sg-weekly-week-badge');
   const shortDateEl = document.getElementById('sg-weekly-short-date');
@@ -484,7 +527,7 @@ export async function querySmallGroupWeeklyAttendance() {
 
   if (leaderEl) leaderEl.textContent = nextState.leaderName || '-';
   if (weekEl) weekEl.textContent = getQuarterAndWeekLabel(nextState.dateStr);
-  if (shortDateEl) shortDateEl.textContent = formatShortMonthDay(nextState.dateStr);
+  if (shortDateEl) shortDateEl.textContent = formatSabbathShortLabel(nextState.dateStr);
   if (countEl) countEl.textContent = `총 ${nextState.rows.length}명`;
   if (container) {
     container.innerHTML = renderWeeklyAttendanceTableHtml(nextState.rows, getViewMode() === 'MOBILE_COMPACT');
@@ -496,7 +539,7 @@ export async function saveSmallGroupWeeklyAttendance() {
   const groupName = normalizeGroupName(
     document.getElementById('sg-weekly-group-select')?.value || window._sgWeeklyState?.groupName || '소망반'
   );
-  const dateStr = normalizeDateYMD(
+  const dateStr = snapToSabbathYMD(
     document.getElementById('sg-weekly-date-input')?.value || window._sgWeeklyState?.dateStr || getTodayYmdLocal()
   );
 
@@ -522,7 +565,7 @@ export async function saveSmallGroupWeeklyAttendance() {
 
   if (!state?.currentIdToken) {
     window._sgWeeklyState.rows = payloadItems;
-    alert(`✅ [시연] ${groupName} (${formatShortMonthDay(dateStr)}) 반원 ${payloadItems.length}명 출석 내용이 반영되었습니다.`);
+    alert(`✅ [시연] ${groupName} (${formatSabbathShortLabel(dateStr)}) 반원 ${payloadItems.length}명 출석 내용이 반영되었습니다.`);
     return;
   }
 
@@ -547,14 +590,14 @@ export async function saveSmallGroupWeeklyAttendance() {
     if (res && res.ok) savedCount += 1;
   }
 
-  alert(`✅ ${groupName} (${formatShortMonthDay(dateStr)}) 출석 ${savedCount}건이 저장되었습니다.`);
+  alert(`✅ ${groupName} (${formatSabbathShortLabel(dateStr)}) 출석 ${savedCount}건이 저장되었습니다.`);
   await querySmallGroupWeeklyAttendance();
 }
 
 if (typeof window !== 'undefined') {
   window.querySmallGroupWeeklyAttendance = querySmallGroupWeeklyAttendance;
   window.saveSmallGroupWeeklyAttendance = saveSmallGroupWeeklyAttendance;
-  window.updateSmallGroupWeeklyDateLabels = updateSmallGroupWeeklyDateLabels;
+  window.onSmallGroupWeeklyDateChange = onSmallGroupWeeklyDateChange;
   window.onSmallGroupStatusChange = onSmallGroupStatusChange;
 }
 
