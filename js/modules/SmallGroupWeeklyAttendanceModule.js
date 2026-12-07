@@ -7,6 +7,7 @@ import { loadSmallGroupList, getSmallGroupListSync, renderSmallGroupSelectHtml }
 
 const ATTENDANCE_STATUS_OPTIONS = ['출석', '결석', '지각'];
 const ABSENTEE_SHEET_NAME = 'Absentee_Care';
+const MAX_BACKDATE_DAYS = 7; // 직전 안식일(7일)까지만 일반 허용
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -38,6 +39,15 @@ function getTodayYmdLocal() {
   return formatYmdFromDate(new Date());
 }
 
+function diffDaysYmd(fromYmd, toYmd) {
+  const d1 = parseYmdToDate(fromYmd);
+  const d2 = parseYmdToDate(toYmd);
+  if (!d1 || !d2) return 0;
+  const utc1 = Date.UTC(d1.getFullYear(), d1.getMonth(), d1.getDate());
+  const utc2 = Date.UTC(d2.getFullYear(), d2.getMonth(), d2.getDate());
+  return Math.floor((utc2 - utc1) / 86400000);
+}
+
 export function normalizeDateYMD(rawDate) {
   const str = String(rawDate || '').trim();
   if (!str || str === '-') return '';
@@ -54,8 +64,6 @@ export function normalizeDateYMD(rawDate) {
 
 /**
  * 선택한 날짜 기준으로 안식일(토요일)을 반환합니다.
- * - 토요일(day === 6)이면 해당 날짜 유지
- * - 그 외 요일이면 다가오는 토요일로 스냅 (예: 12/7 월 -> 12/12 토, 12/13 일 -> 12/19 토)
  */
 export function snapToSabbathYMD(rawDate) {
   const baseStr = normalizeDateYMD(rawDate) || getTodayYmdLocal();
@@ -68,7 +76,6 @@ export function snapToSabbathYMD(rawDate) {
 
 /**
  * 분기(1~3월: 1기, 4~6월: 2기, 7~9월: 3기, 10~12월: 4기) 및 기별 주차 라벨 반환
- * 예: 10월3일 -> 4기1주차, 10월31일 -> 4기5주차
  */
 export function getQuarterAndWeekLabel(dateStr) {
   const ymd = snapToSabbathYMD(dateStr);
@@ -102,6 +109,67 @@ function normalizeAttendanceStatus(rawStatus) {
   return '출석';
 }
 
+function isStaffOrAbove() {
+  return (ROLE_LEVEL[state?.currentRole] || 1) >= 3;
+}
+
+/**
+ * 저장 가능 여부 및 사유 계산
+ * - 기준 안식일(오늘 기준 스냅)로부터 7일 초과 과거 안식일: 직원(Lv.3+)만 허용
+ * - 미래 안식일: 직원(Lv.3+)만 허용
+ * - 직전 안식일(7일 이내)이라도 이미 저장된 기록이 있는 과거 안식일: 직원(Lv.3+)만 수정 허용
+ */
+export function evaluateSavePermission({ targetSabbathYmd, hasSavedRecords, isCurrentOrUpcomingSabbath }) {
+  const anchorSabbath = snapToSabbathYMD(getTodayYmdLocal());
+  const targetSabbath = snapToSabbathYMD(targetSabbathYmd);
+  const daysOlderThanAnchor = diffDaysYmd(targetSabbath, anchorSabbath); // 양수면 과거, 음수면 미래
+  const staff = isStaffOrAbove();
+
+  if (daysOlderThanAnchor < 0) {
+    if (!staff) {
+      return {
+        allowed: false,
+        requiresStaffOverride: false,
+        reason: `미래 안식일(${targetSabbath}) 출석은 등록할 수 없습니다.`
+      };
+    }
+    return {
+      allowed: true,
+      requiresStaffOverride: true,
+      reason: `직원 권한 미래일자(${targetSabbath}) 등록`
+    };
+  }
+
+  if (daysOlderThanAnchor > MAX_BACKDATE_DAYS) {
+    if (!staff) {
+      return {
+        allowed: false,
+        requiresStaffOverride: false,
+        reason: `직전 안식일(${MAX_BACKDATE_DAYS}일 이내)이 지난 일자(${targetSabbath})는 마감되었습니다. 직원(Lv.3+) 이상만 처리할 수 있습니다.`
+      };
+    }
+    return {
+      allowed: true,
+      requiresStaffOverride: true,
+      reason: `직원 권한 마감일(${targetSabbath}) 초과 소급 저장`
+    };
+  }
+
+  if (!isCurrentOrUpcomingSabbath && hasSavedRecords && !staff) {
+    return {
+      allowed: false,
+      requiresStaffOverride: false,
+      reason: `이미 저장된 과거 안식일(${targetSabbath}) 기록 수정은 직원(Lv.3+) 이상만 가능합니다.`
+    };
+  }
+
+  return {
+    allowed: true,
+    requiresStaffOverride: false,
+    reason: ''
+  };
+}
+
 window._sgWeeklyState = window._sgWeeklyState || {
   groupName: '소망반',
   dateStr: snapToSabbathYMD(getTodayYmdLocal()),
@@ -109,24 +177,24 @@ window._sgWeeklyState = window._sgWeeklyState || {
   members: [],
   logs: [],
   absenteeLogs: [],
-  rows: []
+  rows: [],
+  hasSavedRecords: false,
+  savedRecordCount: 0,
+  lastRecorder: ''
 };
 
 function findLeaderForGroup(groupName, groupItems = [], usersRows = []) {
   const cleanGroup = normalizeGroupName(groupName);
   const matchedGroup = (groupItems || []).find(g => normalizeGroupName(g.name) === cleanGroup);
 
-  // 1순위: SmallGroup_Master의 '리더' 컬럼
   if (matchedGroup && String(matchedGroup.leader || '').trim()) {
     return String(matchedGroup.leader).trim();
   }
 
-  // 2순위: SmallGroup_Master의 '부리더1/2' 중 첫 번째
   if (matchedGroup && Array.isArray(matchedGroup.subLeaders) && matchedGroup.subLeaders.length > 0) {
     return String(matchedGroup.subLeaders[0]).trim();
   }
 
-  // 3순위: Users_Master에서 해당 반의 리더/반장 검색
   const leaderCandidate = (usersRows || []).find(u => {
     const uGroup = normalizeGroupName(u['소속반(1~9반)'] || u['소속반'] || u['소그룹반'] || u.groupName || '');
     if (uGroup !== cleanGroup) return false;
@@ -187,6 +255,11 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
     return rDate === targetDate;
   });
 
+  const groupDateLogs = dateLogs.filter(r => {
+    const rGroup = normalizeGroupName(r['소속반'] || r['소그룹반'] || r['반'] || r.groupNo || '');
+    return !rGroup || rGroup === targetGroup;
+  });
+
   const dateAbsentees = (Array.isArray(absenteeRows) ? absenteeRows : []).filter(r => {
     const rDate = normalizeDateYMD(r['예배일자'] || r['일자'] || r.date || '');
     return rDate === targetDate;
@@ -207,10 +280,14 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
 
   const logByUserId = new Map();
   const logByName = new Map();
+  let lastRecorder = '';
 
-  dateLogs.forEach(r => {
+  groupDateLogs.forEach(r => {
     const uid = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
     const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim();
+    const recorder = sanitizeMemberName(r['입력자'] || r.enteredBy || '').trim();
+    if (recorder) lastRecorder = recorder;
+
     const absInfo = (uid && absenteeByUserId.get(uid)) || absenteeByName.get(mName) || null;
     const isConvertedToPresent = absInfo && absInfo.careStatus === '출석전환';
 
@@ -230,14 +307,16 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
       reason: status === '결석' ? rawReason : '',
       careStatus: absInfo?.careStatus || '',
       userId: String(r['User_ID'] || r['userId'] || '').trim(),
-      member: mName
+      member: mName,
+      isSaved: true
     };
     if (uid) logByUserId.set(uid, entry);
     if (mName) logByName.set(mName, entry);
   });
 
+  let rows;
   if (members.length) {
-    return members.map((m, idx) => {
+    rows = members.map((m, idx) => {
       const uidKey = String(m.userId || '').trim().toLowerCase();
       const matchedLog = (uidKey && logByUserId.get(uidKey)) || logByName.get(m.name) || null;
       const absInfo = (uidKey && absenteeByUserId.get(uidKey)) || absenteeByName.get(m.name) || null;
@@ -252,43 +331,48 @@ function buildWeeklyAttendanceRows({ groupName, dateStr, usersRows, logRows, abs
         status,
         reason: status === '결석' ? (matchedLog?.reason || absInfo?.reason || '') : '',
         careStatus: absInfo?.careStatus || matchedLog?.careStatus || '',
-        recordId: matchedLog?.recordId || ''
+        recordId: matchedLog?.recordId || '',
+        isSaved: Boolean(matchedLog)
+      };
+    });
+  } else {
+    rows = groupDateLogs.map((r, idx) => {
+      const uidKey = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
+      const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`;
+      const absInfo = (uidKey && absenteeByUserId.get(uidKey)) || absenteeByName.get(mName) || null;
+      const isConvertedToPresent = absInfo && absInfo.careStatus === '출석전환';
+
+      const status = isConvertedToPresent
+        ? '출석'
+        : normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
+      const reason = String(
+        r['결석사유'] ||
+        r['사유'] ||
+        absInfo?.reason ||
+        ''
+      ).trim();
+
+      return {
+        no: idx + 1,
+        userId: String(r['User_ID'] || r['userId'] || '').trim(),
+        member: mName,
+        groupName: targetGroup,
+        status,
+        reason: status === '결석' ? reason : '',
+        careStatus: absInfo?.careStatus || '',
+        recordId: String(r['Record_ID'] || r['recordId'] || '').trim(),
+        isSaved: true
       };
     });
   }
 
-  const groupMatchedLogs = dateLogs.filter(r => {
-    const rGroup = normalizeGroupName(r['소속반'] || r['소그룹반'] || r['반'] || r.groupNo || '');
-    return !rGroup || rGroup === targetGroup;
-  });
-
-  return groupMatchedLogs.map((r, idx) => {
-    const uidKey = String(r['User_ID'] || r['userId'] || '').trim().toLowerCase();
-    const mName = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || `반원${idx + 1}`;
-    const absInfo = (uidKey && absenteeByUserId.get(uidKey)) || absenteeByName.get(mName) || null;
-    const isConvertedToPresent = absInfo && absInfo.careStatus === '출석전환';
-
-    const status = isConvertedToPresent
-      ? '출석'
-      : normalizeAttendanceStatus(r['출석상태'] || r['출석여부'] || r.status || '출석');
-    const reason = String(
-      r['결석사유'] ||
-      r['사유'] ||
-      absInfo?.reason ||
-      ''
-    ).trim();
-
-    return {
-      no: idx + 1,
-      userId: String(r['User_ID'] || r['userId'] || '').trim(),
-      member: mName,
-      groupName: targetGroup,
-      status,
-      reason: status === '결석' ? reason : '',
-      careStatus: absInfo?.careStatus || '',
-      recordId: String(r['Record_ID'] || r['recordId'] || '').trim()
-    };
-  });
+  const savedRecordCount = rows.filter(r => r.isSaved).length || groupDateLogs.length;
+  return {
+    rows,
+    hasSavedRecords: savedRecordCount > 0,
+    savedRecordCount,
+    lastRecorder
+  };
 }
 
 async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
@@ -304,14 +388,14 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
   ];
 
   const sampleLogs = [
-    { Record_ID: 'ATT-SAMPLE-1', 예배일자: selectedDate, User_ID: 'u_hong', 성명: '홍길동', 소속반: '소망반', 출석상태: '출석', 결석사유: '' },
-    { Record_ID: 'ATT-SAMPLE-2', 예배일자: selectedDate, User_ID: 'u_yu', 성명: '유관순', 소속반: '소망반', 출석상태: '결석', 결석사유: '' },
-    { Record_ID: 'ATT-SAMPLE-3', 예배일자: selectedDate, User_ID: 'u_kang', 성명: '강감찬', 소속반: '소망반', 출석상태: '지각', 결석사유: '' }
+    { Record_ID: 'ATT-SAMPLE-1', 예배일자: selectedDate, User_ID: 'u_hong', 성명: '홍길동', 소속반: '소망반', 출석상태: '출석', 결석사유: '', 입력자: '리더샘플' },
+    { Record_ID: 'ATT-SAMPLE-2', 예배일자: selectedDate, User_ID: 'u_yu', 성명: '유관순', 소속반: '소망반', 출석상태: '결석', 결석사유: '', 입력자: '리더샘플' },
+    { Record_ID: 'ATT-SAMPLE-3', 예배일자: selectedDate, User_ID: 'u_kang', 성명: '강감찬', 소속반: '소망반', 출석상태: '지각', 결석사유: '', 입력자: '리더샘플' }
   ];
 
   if (!state?.currentIdToken) {
     const leaderName = findLeaderForGroup(selectedGroup, groups, sampleUsers);
-    const rows = buildWeeklyAttendanceRows({
+    const built = buildWeeklyAttendanceRows({
       groupName: selectedGroup,
       dateStr: selectedDate,
       usersRows: sampleUsers,
@@ -325,7 +409,10 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
       users: sampleUsers,
       logs: sampleLogs,
       absenteeLogs: [],
-      rows,
+      rows: built.rows,
+      hasSavedRecords: built.hasSavedRecords,
+      savedRecordCount: built.savedRecordCount,
+      lastRecorder: built.lastRecorder,
       isLive: false
     };
     window._sgWeeklyState = nextState;
@@ -359,7 +446,7 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
   }
 
   const leaderName = findLeaderForGroup(selectedGroup, groups, usersRows);
-  const rows = buildWeeklyAttendanceRows({
+  const built = buildWeeklyAttendanceRows({
     groupName: selectedGroup,
     dateStr: selectedDate,
     usersRows,
@@ -374,11 +461,35 @@ async function fetchWeeklyAttendanceData({ groupName, dateStr } = {}) {
     users: usersRows,
     logs: logRows,
     absenteeLogs: absenteeRows,
-    rows,
+    rows: built.rows,
+    hasSavedRecords: built.hasSavedRecords,
+    savedRecordCount: built.savedRecordCount,
+    lastRecorder: built.lastRecorder,
     isLive
   };
   window._sgWeeklyState = nextState;
   return nextState;
+}
+
+function renderWorkStatusBadgeHtml(data) {
+  const hasSaved = Boolean(data?.hasSavedRecords);
+  const count = Number(data?.savedRecordCount || 0);
+  const recorder = String(data?.lastRecorder || '').trim();
+
+  if (hasSaved) {
+    return `
+      <span id="sg-weekly-work-badge"
+        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-800">
+        ✓ 등록 완료 (${count}건${recorder ? ` · ${escapeHtml(recorder)}` : ''})
+      </span>
+    `;
+  }
+  return `
+    <span id="sg-weekly-work-badge"
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-gold border border-amber-300/70 dark:border-amber-800">
+      • 미등록 (기본값 표시)
+    </span>
+  `;
 }
 
 export function onSmallGroupStatusChange(idx, newStatus) {
@@ -408,6 +519,13 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
       </div>
     `;
   }
+
+  const renderRowStateTag = (row) => {
+    if (row.isSaved) {
+      return `<span class="ml-1 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">기저장</span>`;
+    }
+    return `<span class="ml-1 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border border-slate-200 dark:border-slate-700">신규</span>`;
+  };
 
   const renderStatusSelect = (row, idx, compact = false) => `
     <select data-row-index="${idx}" name="status_${idx}"
@@ -444,9 +562,9 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
         </div>
         <div class="divide-y divide-gray-200/80 dark:divide-slate-800">
           ${list.map((r, idx) => `
-            <div class="grid grid-cols-12 items-center gap-1 px-2 py-1 text-[11px]">
+            <div class="grid grid-cols-12 items-center gap-1 px-2 py-1 text-[11px] ${r.isSaved ? 'bg-emerald-50/25 dark:bg-emerald-950/10' : ''}">
               <div class="col-span-4 font-semibold text-navy dark:text-white truncate">
-                <span class="text-gray-400 mr-0.5">${r.no}.</span>${escapeHtml(r.member)}
+                <span class="text-gray-400 mr-0.5">${r.no}.</span>${escapeHtml(r.member)}${renderRowStateTag(r)}
               </div>
               <div class="col-span-3">${renderStatusSelect(r, idx, true)}</div>
               <div class="col-span-5 pl-0.5">${renderReasonInput(r, idx, true)}</div>
@@ -463,16 +581,16 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
         <thead>
           <tr class="bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-navy dark:text-white">
             <th class="p-2 text-center font-bold w-14 border-r border-gray-300/70 dark:border-slate-700">NO</th>
-            <th class="p-2 text-left font-bold w-36 border-r border-gray-300/70 dark:border-slate-700">성명</th>
+            <th class="p-2 text-left font-bold w-44 border-r border-gray-300/70 dark:border-slate-700">성명</th>
             <th class="p-2 text-center font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">출석여부</th>
             <th class="p-2 text-left font-bold">결석사유</th>
           </tr>
         </thead>
         <tbody>
           ${list.map((r, idx) => `
-            <tr class="border-b border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
+            <tr class="border-b border-gray-200/80 dark:border-slate-800 ${r.isSaved ? 'bg-emerald-50/25 dark:bg-emerald-950/10' : 'bg-white dark:bg-slate-900'}">
               <td class="p-1.5 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${r.no}</td>
-              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
+              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}${renderRowStateTag(r)}</td>
               <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx, false)}</td>
               <td class="p-1">${renderReasonInput(r, idx, false)}</td>
             </tr>
@@ -491,6 +609,14 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
   const sabbathShortLabel = formatSabbathShortLabel(sabbathYmd);
   const extraGroups = getSmallGroupListSync([]).map(g => g.name);
 
+  const anchorSabbath = snapToSabbathYMD(getTodayYmdLocal());
+  const isCurrentOrUpcoming = diffDaysYmd(sabbathYmd, anchorSabbath) <= 0;
+  const perm = evaluateSavePermission({
+    targetSabbathYmd: sabbathYmd,
+    hasSavedRecords: Boolean(data?.hasSavedRecords),
+    isCurrentOrUpcomingSabbath: isCurrentOrUpcoming
+  });
+
   const groupSelectHtml = renderSmallGroupSelectHtml({
     id: 'sg-weekly-group-select',
     selectedValue: groupName,
@@ -504,9 +630,10 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
     <div id="sg-weekly-attendance-root" class="space-y-2">
       <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-1.5">
-          <div class="flex items-center gap-1">
+          <div class="flex flex-wrap items-center gap-1">
             <span class="px-2 py-1 rounded-md bg-gray-200/90 dark:bg-slate-700 text-[11px] font-bold text-navy dark:text-white">소그룹</span>
             ${groupSelectHtml}
+            ${renderWorkStatusBadgeHtml(data)}
           </div>
           <div class="flex items-center gap-1">
             <button type="button" onclick="querySmallGroupWeeklyAttendance()"
@@ -545,8 +672,12 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
         </div>
       </div>
 
-      <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span>안식일(토) 자동선택 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동</span>
+      <div class="flex flex-wrap items-center justify-between gap-1 px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
+        <span id="sg-weekly-policy-hint">
+          ${perm.allowed
+            ? (perm.requiresStaffOverride ? `⚠️ ${escapeHtml(perm.reason)}` : `직전 안식일(${MAX_BACKDATE_DAYS}일)까지 일반 저장 가능 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동`)
+            : `🔒 ${escapeHtml(perm.reason)}`}
+        </span>
         <span id="sg-weekly-count-text" class="font-semibold">총 ${(data?.rows || []).length}명</span>
       </div>
 
@@ -570,6 +701,7 @@ export function onSmallGroupWeeklyDateChange(dateStr) {
   if (window._sgWeeklyState) {
     window._sgWeeklyState.dateStr = sabbathYmd;
   }
+  querySmallGroupWeeklyAttendance();
 }
 
 export async function querySmallGroupWeeklyAttendance() {
@@ -592,11 +724,34 @@ export async function querySmallGroupWeeklyAttendance() {
   const weekEl = document.getElementById('sg-weekly-week-badge');
   const shortDateEl = document.getElementById('sg-weekly-short-date');
   const countEl = document.getElementById('sg-weekly-count-text');
+  const badgeEl = document.getElementById('sg-weekly-work-badge');
+  const hintEl = document.getElementById('sg-weekly-policy-hint');
 
   if (leaderEl) leaderEl.textContent = nextState.leaderName || '-';
   if (weekEl) weekEl.textContent = getQuarterAndWeekLabel(nextState.dateStr);
   if (shortDateEl) shortDateEl.textContent = formatSabbathShortLabel(nextState.dateStr);
   if (countEl) countEl.textContent = `총 ${nextState.rows.length}명`;
+  if (badgeEl) {
+    const tempWrap = document.createElement('div');
+    tempWrap.innerHTML = renderWorkStatusBadgeHtml(nextState);
+    if (tempWrap.firstElementChild) badgeEl.replaceWith(tempWrap.firstElementChild);
+  }
+
+  const anchorSabbath = snapToSabbathYMD(getTodayYmdLocal());
+  const isCurrentOrUpcoming = diffDaysYmd(nextState.dateStr, anchorSabbath) <= 0;
+  const perm = evaluateSavePermission({
+    targetSabbathYmd: nextState.dateStr,
+    hasSavedRecords: Boolean(nextState.hasSavedRecords),
+    isCurrentOrUpcomingSabbath: isCurrentOrUpcoming
+  });
+  if (hintEl) {
+    hintEl.textContent = perm.allowed
+      ? (perm.requiresStaffOverride
+          ? `⚠️ ${perm.reason}`
+          : `직전 안식일(${MAX_BACKDATE_DAYS}일)까지 일반 저장 가능 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동`)
+      : `🔒 ${perm.reason}`;
+  }
+
   if (container) {
     container.innerHTML = renderWeeklyAttendanceTableHtml(nextState.rows, getViewMode() === 'MOBILE_COMPACT');
   }
@@ -632,6 +787,24 @@ export async function saveSmallGroupWeeklyAttendance() {
     return;
   }
 
+  const anchorSabbath = snapToSabbathYMD(getTodayYmdLocal());
+  const isCurrentOrUpcoming = diffDaysYmd(dateStr, anchorSabbath) <= 0;
+  const perm = evaluateSavePermission({
+    targetSabbathYmd: dateStr,
+    hasSavedRecords: Boolean(window._sgWeeklyState?.hasSavedRecords),
+    isCurrentOrUpcomingSabbath: isCurrentOrUpcoming
+  });
+
+  if (!perm.allowed) {
+    alert(`⛔ ${perm.reason}`);
+    return;
+  }
+
+  if (perm.requiresStaffOverride) {
+    const confirmed = confirm(`⚠️ ${perm.reason}\n직원 권한으로 저장을 진행하시겠습니까?`);
+    if (!confirmed) return;
+  }
+
   const statusEls = Array.from(document.querySelectorAll('.sg-att-status'));
   const reasonEls = Array.from(document.querySelectorAll('.sg-att-reason'));
 
@@ -649,9 +822,13 @@ export async function saveSmallGroupWeeklyAttendance() {
   });
 
   if (!state?.currentIdToken) {
-    window._sgWeeklyState.rows = payloadItems;
+    window._sgWeeklyState.rows = payloadItems.map(i => ({ ...i, isSaved: true }));
+    window._sgWeeklyState.hasSavedRecords = true;
+    window._sgWeeklyState.savedRecordCount = payloadItems.length;
+    window._sgWeeklyState.lastRecorder = '시연작성자';
     const absCount = payloadItems.filter(i => i.status === '결석').length;
     alert(`✅ [시연] ${groupName} (${formatSabbathShortLabel(dateStr)}) ${payloadItems.length}명 반영 (결석생 ${absCount}명)`);
+    await querySmallGroupWeeklyAttendance();
     return;
   }
 
@@ -704,6 +881,7 @@ export async function saveSmallGroupWeeklyAttendance() {
           if (updAttRes && updAttRes.ok) {
             updatedAttCount += 1;
             primaryAtt['출석상태'] = effectiveStatus;
+            primaryAtt['입력자'] = actorName;
           } else {
             skippedAttCount += 1;
           }
@@ -735,7 +913,8 @@ export async function saveSmallGroupWeeklyAttendance() {
           User_ID: item.userId || '',
           '성명': item.member,
           '소속반': groupName,
-          '출석상태': effectiveStatus
+          '출석상태': effectiveStatus,
+          '입력자': actorName
         });
       }
     }
