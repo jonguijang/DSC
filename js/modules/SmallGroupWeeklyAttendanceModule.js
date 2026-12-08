@@ -122,9 +122,6 @@ function isStaffOrAbove() {
 
 /**
  * 저장 가능 여부 및 사유 계산
- * - 기준 안식일(오늘 기준 스냅)로부터 7일 초과 과거 안식일: 직원(Lv.3+)만 허용
- * - 미래 안식일: 직원(Lv.3+)만 허용
- * - 직전 안식일(7일 이내)이라도 이미 저장된 기록이 있는 과거 안식일: 직원(Lv.3+)만 수정 허용
  */
 export function evaluateSavePermission({ targetSabbathYmd, hasSavedRecords, isCurrentOrUpcomingSabbath }) {
   const anchorSabbath = snapToSabbathYMD(getTodayYmdLocal());
@@ -500,22 +497,62 @@ function renderWorkStatusBadgeHtml(data) {
   `;
 }
 
+function updateSelectedAttendanceCountText() {
+  const el = document.getElementById('sg-weekly-selected-count');
+  if (!el) return;
+  const checkedCount = document.querySelectorAll('.sg-att-check:checked').length;
+  el.textContent = `선택 ${checkedCount}명 저장대상`;
+}
+
+export function syncSmallGroupSelectAllState() {
+  const allChecks = Array.from(document.querySelectorAll('.sg-att-check'));
+  const selectAll = document.getElementById('sg-att-check-all');
+  if (selectAll) {
+    if (!allChecks.length) {
+      selectAll.checked = false;
+      selectAll.indeterminate = false;
+    } else {
+      const checkedCount = allChecks.filter(c => c.checked).length;
+      selectAll.checked = checkedCount === allChecks.length;
+      selectAll.indeterminate = checkedCount > 0 && checkedCount < allChecks.length;
+    }
+  }
+  updateSelectedAttendanceCountText();
+}
+
+export function toggleSelectAllSmallGroupRows(checked) {
+  const isChecked = Boolean(checked);
+  document.querySelectorAll('.sg-att-check').forEach(chk => {
+    chk.checked = isChecked;
+  });
+  syncSmallGroupSelectAllState();
+}
+
+export function markSmallGroupRowChecked(idx) {
+  const chk = document.querySelector(`.sg-att-check[data-row-index="${idx}"]`);
+  if (chk && !chk.checked) {
+    chk.checked = true;
+  }
+  syncSmallGroupSelectAllState();
+}
+
 export function onSmallGroupStatusChange(idx, newStatus) {
   const status = normalizeAttendanceStatus(newStatus);
   const isAbsent = status === '결석';
   const reasonEl = document.querySelector(`.sg-att-reason[data-row-index="${idx}"]`);
-  if (!reasonEl) return;
-
-  reasonEl.disabled = !isAbsent;
-  if (!isAbsent) {
-    reasonEl.value = '';
-    reasonEl.placeholder = '결석 선택 시 입력';
-    reasonEl.className = 'sg-att-reason w-full h-[26px] px-2 rounded border border-gray-200 dark:border-slate-700 bg-gray-100/80 dark:bg-slate-800/60 text-gray-400 dark:text-slate-500 text-[11px] cursor-not-allowed';
-  } else {
-    reasonEl.placeholder = '결석사유 입력';
-    reasonEl.className = 'sg-att-reason w-full h-[26px] px-2 rounded border border-amber-400 dark:border-gold bg-white dark:bg-slate-900 text-navy dark:text-white text-[11px] focus:outline-none';
-    reasonEl.focus();
+  if (reasonEl) {
+    reasonEl.disabled = !isAbsent;
+    if (!isAbsent) {
+      reasonEl.value = '';
+      reasonEl.placeholder = '결석 선택 시 입력';
+      reasonEl.className = 'sg-att-reason w-full h-[26px] px-2 rounded border border-gray-200 dark:border-slate-700 bg-gray-100/80 dark:bg-slate-800/60 text-gray-400 dark:text-slate-500 text-[11px] cursor-not-allowed';
+    } else {
+      reasonEl.placeholder = '결석사유 입력';
+      reasonEl.className = 'sg-att-reason w-full h-[26px] px-2 rounded border border-amber-400 dark:border-gold bg-white dark:bg-slate-900 text-navy dark:text-white text-[11px] focus:outline-none';
+      reasonEl.focus();
+    }
   }
+  markSmallGroupRowChecked(idx);
 }
 
 export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
@@ -528,6 +565,12 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
     `;
   }
 
+  const renderRowCheckbox = (idx) => `
+    <input type="checkbox" data-row-index="${idx}"
+      onchange="syncSmallGroupSelectAllState()"
+      class="sg-att-check w-3.5 h-3.5 accent-amber-600 dark:accent-amber-400 cursor-pointer rounded shrink-0" />
+  `;
+
   const renderRowStateTag = (row) => {
     if (row.isSaved) {
       return `<span class="ml-1 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">기저장</span>`;
@@ -538,7 +581,7 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
   const renderStatusSelect = (row, idx, compact = false) => `
     <select data-row-index="${idx}" name="status_${idx}"
       onchange="onSmallGroupStatusChange(${idx}, this.value)"
-      class="sg-att-status w-full ${compact ? 'h-[26px] px-1.5 text-[11px]' : 'h-[28px] px-2 text-xs'} rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold">
+      class="sg-att-status w-full ${compact ? 'h-[26px] px-1 text-[10px]' : 'h-[28px] px-2 text-xs'} rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold">
       ${ATTENDANCE_STATUS_OPTIONS.map(opt =>
         `<option value="${escapeHtml(opt)}" ${row.status === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
       ).join('')}
@@ -547,7 +590,7 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
 
   const renderReasonInput = (row, idx, compact = false) => {
     const isAbsent = row.status === '결석';
-    const heightCls = compact ? 'h-[26px] text-[11px]' : 'h-[28px] text-xs';
+    const heightCls = compact ? 'h-[26px] text-[10px]' : 'h-[28px] text-xs';
     const activeCls = isAbsent
       ? `sg-att-reason w-full ${heightCls} px-2 rounded border border-amber-400 dark:border-gold bg-white dark:bg-slate-900 text-navy dark:text-white focus:outline-none`
       : `sg-att-reason w-full ${heightCls} px-2 rounded border border-gray-200 dark:border-slate-700 bg-gray-100/80 dark:bg-slate-800/60 text-gray-400 dark:text-slate-500 cursor-not-allowed`;
@@ -556,6 +599,7 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
         value="${escapeHtml(isAbsent ? (row.reason || '') : '')}"
         ${isAbsent ? '' : 'disabled'}
         placeholder="${isAbsent ? '결석사유 입력' : '결석 선택 시 입력'}"
+        oninput="markSmallGroupRowChecked(${idx})"
         class="${activeCls}" />
     `;
   };
@@ -563,19 +607,25 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
   if (isMobile) {
     return `
       <div class="border border-gray-200 dark:border-slate-700 rounded-xl overflow-hidden bg-white dark:bg-slate-900">
-        <div class="grid grid-cols-12 items-center px-2 py-1.5 bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-[11px] font-bold text-navy dark:text-white">
-          <div class="col-span-4 truncate">반원</div>
+        <div class="grid grid-cols-12 items-center gap-1 px-2 py-1.5 bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-[10px] font-bold text-navy dark:text-white">
+          <div class="col-span-5 flex items-center gap-1 truncate">
+            <input id="sg-att-check-all" type="checkbox" onchange="toggleSelectAllSmallGroupRows(this.checked)"
+              title="전체 선택" class="w-3.5 h-3.5 accent-amber-600 dark:accent-amber-400 cursor-pointer rounded shrink-0" />
+            <span class="truncate">반원</span>
+          </div>
           <div class="col-span-3 text-center">출석여부</div>
-          <div class="col-span-5 pl-1.5">결석사유</div>
+          <div class="col-span-4 pl-1">결석사유</div>
         </div>
         <div class="divide-y divide-gray-200/80 dark:divide-slate-800">
           ${list.map((r, idx) => `
             <div class="grid grid-cols-12 items-center gap-1 px-2 py-1 text-[11px] ${r.isSaved ? 'bg-emerald-50/25 dark:bg-emerald-950/10' : ''}">
-              <div class="col-span-4 font-semibold text-navy dark:text-white truncate">
-                <span class="text-gray-400 mr-0.5">${r.no}.</span>${escapeHtml(r.member)}${renderRowStateTag(r)}
+              <div class="col-span-5 flex items-center gap-1 font-semibold text-navy dark:text-white truncate">
+                ${renderRowCheckbox(idx)}
+                <span class="text-gray-400 text-[10px]">${r.no}.</span>
+                <span class="truncate">${escapeHtml(r.member)}</span>${renderRowStateTag(r)}
               </div>
               <div class="col-span-3">${renderStatusSelect(r, idx, true)}</div>
-              <div class="col-span-5 pl-0.5">${renderReasonInput(r, idx, true)}</div>
+              <div class="col-span-4">${renderReasonInput(r, idx, true)}</div>
             </div>
           `).join('')}
         </div>
@@ -588,7 +638,11 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
       <table class="w-full text-xs border-collapse">
         <thead>
           <tr class="bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-navy dark:text-white">
-            <th class="p-2 text-center font-bold w-14 border-r border-gray-300/70 dark:border-slate-700">NO</th>
+            <th class="p-2 text-center font-bold w-10 border-r border-gray-300/70 dark:border-slate-700">
+              <input id="sg-att-check-all" type="checkbox" onchange="toggleSelectAllSmallGroupRows(this.checked)"
+                title="전체 선택" class="w-3.5 h-3.5 accent-amber-600 dark:accent-amber-400 cursor-pointer rounded" />
+            </th>
+            <th class="p-2 text-center font-bold w-12 border-r border-gray-300/70 dark:border-slate-700">NO</th>
             <th class="p-2 text-left font-bold w-44 border-r border-gray-300/70 dark:border-slate-700">성명</th>
             <th class="p-2 text-center font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">출석여부</th>
             <th class="p-2 text-left font-bold">결석사유</th>
@@ -597,6 +651,7 @@ export function renderWeeklyAttendanceTableHtml(rows = [], isMobile = false) {
         <tbody>
           ${list.map((r, idx) => `
             <tr class="border-b border-gray-200/80 dark:border-slate-800 ${r.isSaved ? 'bg-emerald-50/25 dark:bg-emerald-950/10' : 'bg-white dark:bg-slate-900'}">
+              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800">${renderRowCheckbox(idx)}</td>
               <td class="p-1.5 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${r.no}</td>
               <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}${renderRowStateTag(r)}</td>
               <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx, false)}</td>
@@ -649,7 +704,7 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
             </button>
             <button type="button" onclick="saveSmallGroupWeeklyAttendance()"
               class="h-[26px] px-2 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold whitespace-nowrap transition">
-              저장
+              선택 저장
             </button>
           </div>
         </div>
@@ -674,11 +729,14 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-1 px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span id="sg-weekly-policy-hint">
-          ${perm.allowed
-            ? (perm.requiresStaffOverride ? `⚠️ ${escapeHtml(perm.reason)}` : `직전 안식일(${MAX_BACKDATE_DAYS}일)까지 일반 저장 가능 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동`)
-            : `🔒 ${escapeHtml(perm.reason)}`}
-        </span>
+        <div class="flex items-center gap-2">
+          <span id="sg-weekly-policy-hint">
+            ${perm.allowed
+              ? (perm.requiresStaffOverride ? `⚠️ ${escapeHtml(perm.reason)}` : `체크 항목만 저장 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동`)
+              : `🔒 ${escapeHtml(perm.reason)}`}
+          </span>
+          <span id="sg-weekly-selected-count" class="font-bold text-navy dark:text-gold">선택 0명 저장대상</span>
+        </div>
         <span id="sg-weekly-count-text" class="font-semibold">총 ${(data?.rows || []).length}명</span>
       </div>
 
@@ -745,13 +803,14 @@ export async function querySmallGroupWeeklyAttendance() {
     hintEl.textContent = perm.allowed
       ? (perm.requiresStaffOverride
           ? `⚠️ ${perm.reason}`
-          : `직전 안식일(${MAX_BACKDATE_DAYS}일)까지 일반 저장 가능 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동`)
+          : `체크 항목만 저장 · ${ABSENTEE_SHEET_NAME} 출석전환 양방향 연동`)
       : `🔒 ${perm.reason}`;
   }
 
   if (container) {
     container.innerHTML = renderWeeklyAttendanceTableHtml(nextState.rows, getViewMode() === 'MOBILE_COMPACT');
   }
+  syncSmallGroupSelectAllState();
 }
 
 function findMatchingRows(rows = [], dateStr, userId, memberName) {
@@ -916,6 +975,29 @@ async function upsertSingleMemberAttendance_({
   return { savedAtt, updatedAtt, skippedAtt, savedAbs, convertedAbs };
 }
 
+function collectCheckedAttendanceItems(currentRows = []) {
+  const checkedIndices = new Set(
+    Array.from(document.querySelectorAll('.sg-att-check:checked')).map(chk => Number(chk.dataset.rowIndex))
+  );
+
+  const selected = [];
+  currentRows.forEach((row, idx) => {
+    if (!checkedIndices.has(idx)) return;
+    const statusEl = document.querySelector(`.sg-att-status[data-row-index="${idx}"]`);
+    const reasonEl = document.querySelector(`.sg-att-reason[data-row-index="${idx}"]`);
+    const status = normalizeAttendanceStatus(statusEl?.value || row.status);
+    const reason = status === '결석' ? String(reasonEl?.value ?? row.reason ?? '').trim() : '';
+
+    selected.push({
+      ...row,
+      status,
+      reason
+    });
+  });
+
+  return selected;
+}
+
 export async function saveSmallGroupWeeklyAttendance() {
   if (isSavingWeeklyAttendance) {
     alert('현재 출석 저장을 처리 중입니다. 잠시만 기다려 주세요.');
@@ -933,6 +1015,18 @@ export async function saveSmallGroupWeeklyAttendance() {
 
   if (!currentRows.length) {
     alert('저장할 반원 목록이 없습니다.');
+    return;
+  }
+
+  const payloadItems = collectCheckedAttendanceItems(currentRows).map(item => ({
+    ...item,
+    groupName,
+    dateStr,
+    weekLabel
+  }));
+
+  if (!payloadItems.length) {
+    alert('저장할 반원의 체크박스를 먼저 선택해 주세요.');
     return;
   }
 
@@ -954,36 +1048,24 @@ export async function saveSmallGroupWeeklyAttendance() {
     if (!confirmed) return;
   }
 
-  const statusEls = Array.from(document.querySelectorAll('.sg-att-status'));
-  const reasonEls = Array.from(document.querySelectorAll('.sg-att-reason'));
-
-  const payloadItems = currentRows.map((row, idx) => {
-    const status = normalizeAttendanceStatus(statusEls[idx]?.value || row.status);
-    const reason = status === '결석' ? String(reasonEls[idx]?.value ?? row.reason ?? '').trim() : '';
-    return {
-      ...row,
-      groupName,
-      dateStr,
-      weekLabel,
-      status,
-      reason
-    };
-  });
-
   if (!state?.currentIdToken) {
-    window._sgWeeklyState.rows = payloadItems.map(i => ({ ...i, isSaved: true }));
+    const byMember = new Map(payloadItems.map(i => [i.member, i]));
+    window._sgWeeklyState.rows = currentRows.map(r => {
+      const hit = byMember.get(r.member);
+      return hit ? { ...r, ...hit, isSaved: true } : r;
+    });
     window._sgWeeklyState.hasSavedRecords = true;
-    window._sgWeeklyState.savedRecordCount = payloadItems.length;
+    window._sgWeeklyState.savedRecordCount = window._sgWeeklyState.rows.filter(r => r.isSaved).length;
     window._sgWeeklyState.lastRecorder = '시연작성자';
     const absCount = payloadItems.filter(i => i.status === '결석').length;
-    alert(`✅ [시연] ${groupName} (${formatSabbathShortLabel(dateStr)}) ${payloadItems.length}명 반영 (결석생 ${absCount}명)`);
+    alert(`✅ [시연] ${groupName} (${formatSabbathShortLabel(dateStr)}) 선택 ${payloadItems.length}명 반영 (결석생 ${absCount}명)`);
     await querySmallGroupWeeklyAttendance();
     return;
   }
 
   isSavingWeeklyAttendance = true;
   const saveBtn = document.querySelector('#sg-weekly-attendance-root button[onclick*="saveSmallGroupWeeklyAttendance"]');
-  const origBtnText = saveBtn ? saveBtn.textContent : '저장';
+  const origBtnText = saveBtn ? saveBtn.textContent : '선택 저장';
   if (saveBtn) {
     saveBtn.disabled = true;
     saveBtn.textContent = '저장 중...';
@@ -1055,7 +1137,7 @@ export async function saveSmallGroupWeeklyAttendance() {
     }
 
     alert(
-      `✅ ${groupName} (${formatSabbathShortLabel(dateStr)})\n` +
+      `✅ ${groupName} (${formatSabbathShortLabel(dateStr)}) 선택 ${payloadItems.length}명 저장 완료\n` +
       `- 출석 신규 ${savedAttCount}건 · 변경 ${updatedAttCount}건 · 유지 ${skippedAttCount}건\n` +
       `- 결석생 신규 ${savedAbsCount}건 · 출석전환 ${convertedAbsCount}건` +
       (failedMembers.length ? `\n⚠️ 재확인 필요(${failedMembers.length}명): ${failedMembers.join(', ')}` : '')
@@ -1077,6 +1159,9 @@ if (typeof window !== 'undefined') {
   window.saveSmallGroupWeeklyAttendance = saveSmallGroupWeeklyAttendance;
   window.onSmallGroupWeeklyDateChange = onSmallGroupWeeklyDateChange;
   window.onSmallGroupStatusChange = onSmallGroupStatusChange;
+  window.toggleSelectAllSmallGroupRows = toggleSelectAllSmallGroupRows;
+  window.syncSmallGroupSelectAllState = syncSmallGroupSelectAllState;
+  window.markSmallGroupRowChecked = markSmallGroupRowChecked;
 }
 
 export class SmallGroupWeeklyAttendanceModule extends BaseModule {
