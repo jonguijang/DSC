@@ -482,19 +482,20 @@ function renderWorkStatusBadgeHtml(data) {
   const hasSaved = Boolean(data?.hasSavedRecords);
   const count = Number(data?.savedRecordCount || 0);
   const recorder = String(data?.lastRecorder || '').trim();
+  const titleAttr = recorder ? ` title="최근 입력자: ${escapeHtml(recorder)}"` : '';
 
   if (hasSaved) {
     return `
-      <span id="sg-weekly-work-badge"
-        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-800">
-        ✓ 등록 완료 (${count}건${recorder ? ` · ${escapeHtml(recorder)}` : ''})
+      <span id="sg-weekly-work-badge"${titleAttr}
+        class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-800">
+        ✓ 완료 (${count}건)
       </span>
     `;
   }
   return `
     <span id="sg-weekly-work-badge"
-      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-gold border border-amber-300/70 dark:border-amber-800">
-      • 미등록 (기본값 표시)
+      class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-gold border border-amber-300/70 dark:border-amber-800">
+      • 미등록
     </span>
   `;
 }
@@ -629,45 +630,46 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
     includeAllOption: false,
     extraGroups,
     onchange: 'querySmallGroupWeeklyAttendance()',
-    className: 'h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold'
+    className: 'h-[26px] px-1.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-gray-100 dark:bg-slate-800 text-[11px] font-bold text-navy dark:text-gold max-w-[96px]'
   });
 
   return `
     <div id="sg-weekly-attendance-root" class="space-y-2">
       <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-1.5">
-          <div class="flex flex-wrap items-center gap-1">
-            <span class="px-2 py-1 rounded-md bg-gray-200/90 dark:bg-slate-700 text-[11px] font-bold text-navy dark:text-white">소속</span>
+        <div class="flex items-center justify-between gap-1">
+          <div class="flex items-center gap-1 min-w-0">
+            <span class="px-1.5 py-0.5 rounded-md bg-gray-200/90 dark:bg-slate-700 text-[11px] font-bold text-navy dark:text-white shrink-0">소그룹</span>
             ${groupSelectHtml}
             ${renderWorkStatusBadgeHtml(data)}
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1 shrink-0">
             <button type="button" onclick="querySmallGroupWeeklyAttendance()"
-              class="h-[28px] px-2.5 rounded-md bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-[11px] font-bold text-navy dark:text-white transition">
+              class="h-[26px] px-2 rounded-md bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-[11px] font-bold text-navy dark:text-white whitespace-nowrap transition">
               조회
             </button>
             <button type="button" onclick="saveSmallGroupWeeklyAttendance()"
-              class="h-[28px] px-2.5 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold transition">
+              class="h-[26px] px-2 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold whitespace-nowrap transition">
               저장
             </button>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-          <div class="flex flex-wrap items-center gap-1">
-            <span class="px-2 py-0.5 rounded-md bg-gray-200/90 dark:bg-slate-700 font-bold text-navy dark:text-white">리더</span>
+        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+          <div class="flex items-center gap-1">
+            <span class="px-1.5 py-0.5 rounded-md bg-gray-200/90 dark:bg-slate-700 font-bold text-navy dark:text-white shrink-0">리더</span>
             <span id="sg-weekly-leader-text"
-              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-100 dark:bg-slate-800 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-gold">
+              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-100 dark:bg-slate-800 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-gold whitespace-nowrap">
               ${escapeHtml(leaderName)}
             </span>
             <span id="sg-weekly-week-badge"
-              class="inline-flex items-center h-[26px] px-2 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white">
+              class="inline-flex items-center h-[26px] px-1.5 rounded-md bg-gray-200/90 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 font-bold text-navy dark:text-white whitespace-nowrap">
               ${escapeHtml(weekLabel)}
             </span>
-            <input id="sg-weekly-date-input" type="date" value="${escapeHtml(sabbathYmd)}"
-              onchange="onSmallGroupWeeklyDateChange(this.value)"
-              class="h-[26px] px-1.5 rounded-md border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
           </div>
+
+          <input id="sg-weekly-date-input" type="date" value="${escapeHtml(sabbathYmd)}"
+            onchange="onSmallGroupWeeklyDateChange(this.value)"
+            class="h-[26px] px-1.5 rounded-md border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] shrink-0" />
         </div>
       </div>
 
