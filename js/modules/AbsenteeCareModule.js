@@ -7,8 +7,15 @@ import { loadSmallGroupList, getSmallGroupListSync, renderSmallGroupSelectHtml }
 import { normalizeDateYMD, getQuarterAndWeekLabel, formatSabbathShortLabel } from './SmallGroupWeeklyAttendanceModule.js';
 
 const CARE_STATUS_OPTIONS = ['미확인', '연락완료', '방문예정', '출석전환', '완료'];
+const CARE_CHANNEL_OPTIONS = [
+  { key: 'contact', label: '연락', sheetCol: '연락', placeholder: '연락 내용 입력' },
+  { key: 'visit', label: '방문', sheetCol: '방문', placeholder: '방문 내용 입력' },
+  { key: 'memo', label: '메모', sheetCol: '메모', placeholder: '돌봄 메모 입력' }
+];
 const ABSENTEE_SHEET_NAME = 'Absentee_Care';
 const ATTENDANCE_SHEET_NAME = 'Attendance_Log';
+
+let isSavingAbsenteeCare = false;
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -30,12 +37,41 @@ function normalizeCareStatus(rawStatus) {
   return '미확인';
 }
 
+function normalizeChannelKey(key) {
+  if (key === 'visit' || key === '방문') return 'visit';
+  if (key === 'memo' || key === '메모') return 'memo';
+  return 'contact';
+}
+
+function extractCareFieldsFromRow(r = {}) {
+  const contact = String(r['연락'] ?? r.contact ?? '').trim();
+  const visit = String(r['방문'] ?? r.visit ?? '').trim();
+  const memo = String(
+    r['메모'] ??
+    r['돌봄메모'] ??
+    r['비고'] ??
+    r.memo ??
+    r.note ??
+    ''
+  ).trim();
+
+  let activeChannel = 'contact';
+  if (!contact && !visit && memo) {
+    activeChannel = 'memo';
+  } else if (!contact && visit) {
+    activeChannel = 'visit';
+  }
+
+  return { contact, visit, memo, activeChannel };
+}
+
 window._absenteeCareState = window._absenteeCareState || {
   groupFilter: '',
   careStatusFilter: 'ALL',
   weekFilter: '',
   rows: [],
   filteredRows: [],
+  selectedIds: [],
   isLive: false
 };
 
@@ -52,13 +88,19 @@ function mapAbsenteeRows(rawRows = []) {
       const reason = String(r['결석사유'] || r['사유'] || r.reason || '').trim();
       const careStatus = normalizeCareStatus(r['돌봄상태'] || r['처리상태'] || r.careStatus || '미확인');
       const recorder = sanitizeMemberName(r['입력자'] || r.recorder || '').trim();
-      const note = String(r['비고'] || r['돌봄메모'] || r['메모'] || r.note || '').trim();
-      const absentId = String(r['Absent_ID'] || r['absentId'] || r['Record_ID'] || `ABS-ROW-${idx + 1}`).trim();
+      const { contact, visit, memo, activeChannel } = extractCareFieldsFromRow(r);
+
+      const rawId = String(r['Absent_ID'] || r['absentId'] || r['Record_ID'] || r['recordId'] || r['ID'] || '').trim();
+      const keyField = r['Absent_ID'] !== undefined || r['absentId'] !== undefined
+        ? 'Absent_ID'
+        : (r['Record_ID'] !== undefined || r['recordId'] !== undefined ? 'Record_ID' : 'Absent_ID');
 
       return {
         idx,
-        absentId,
-        rowNumber: Number(r._rowNumber || 0) || null,
+        absentId: rawId || `ABS-ROW-${idx + 1}`,
+        hasRealId: Boolean(rawId),
+        keyField,
+        rowNumber: Number(r._rowNumber || r.rowNumber || 0) || null,
         dateStr: ymd,
         dateLabel: ymd ? formatSabbathShortLabel(ymd) : '-',
         weekLabel,
@@ -68,7 +110,10 @@ function mapAbsenteeRows(rawRows = []) {
         reason,
         careStatus,
         recorder,
-        note
+        contact,
+        visit,
+        memo,
+        activeChannel
       };
     });
 }
@@ -115,9 +160,11 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
       User_ID: 'jju',
       '성명': '장종의',
       '결석사유': '지방출장중',
-      '돌봄상태': '미확인',
+      '돌봄상태': '연락완료',
       '입력자': '장종의',
-      '비고': ''
+      '연락': '',
+      '방문': '',
+      '메모': ''
     }
   ];
 
@@ -135,6 +182,7 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
       rawRows: window._absenteeCareState.rawRows?.length ? window._absenteeCareState.rawRows : sampleRows,
       rows: mapped,
       filteredRows: filtered,
+      selectedIds: [],
       isLive: false
     };
     window._absenteeCareState = nextState;
@@ -168,6 +216,7 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
     rawRows,
     rows: mapped,
     filteredRows: filtered,
+    selectedIds: [],
     isLive
   };
   window._absenteeCareState = nextState;
@@ -182,6 +231,109 @@ function getCareBadgeClass(status) {
   return 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300';
 }
 
+export function markAbsenteeRowChecked(idx, focusChannel = '') {
+  const chk = document.querySelector(`.abs-care-check[data-abs-index="${idx}"]`);
+  if (chk && !chk.checked) {
+    chk.checked = true;
+  }
+  if (focusChannel) {
+    const ch = normalizeChannelKey(focusChannel);
+    const input = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="${ch}"]`);
+    if (input) {
+      input.focus();
+    }
+  }
+  syncSelectAllCheckboxState();
+}
+
+export function onAbsenteeChannelRadioChange(idx, channelKey) {
+  const ch = normalizeChannelKey(channelKey);
+  const inputs = Array.from(document.querySelectorAll(`.abs-care-field[data-abs-index="${idx}"]`));
+  inputs.forEach(inp => {
+    const isTarget = inp.dataset.channel === ch;
+    inp.classList.toggle('ring-1', isTarget);
+    inp.classList.toggle('ring-amber-400', isTarget);
+    inp.classList.toggle('border-amber-400', isTarget);
+    inp.classList.toggle('dark:border-gold', isTarget);
+    if (isTarget) {
+      inp.focus();
+    }
+  });
+  markAbsenteeRowChecked(idx, ch);
+}
+
+export function toggleSelectAllAbsenteeRows(checked) {
+  const isChecked = Boolean(checked);
+  document.querySelectorAll('.abs-care-check').forEach(chk => {
+    chk.checked = isChecked;
+  });
+  updateSelectedCountText();
+}
+
+export function syncSelectAllCheckboxState() {
+  const allChecks = Array.from(document.querySelectorAll('.abs-care-check'));
+  const selectAll = document.getElementById('abs-care-check-all');
+  if (!selectAll) return;
+  if (!allChecks.length) {
+    selectAll.checked = false;
+    selectAll.indeterminate = false;
+  } else {
+    const checkedCount = allChecks.filter(c => c.checked).length;
+    selectAll.checked = checkedCount === allChecks.length;
+    selectAll.indeterminate = checkedCount > 0 && checkedCount < allChecks.length;
+  }
+  updateSelectedCountText();
+}
+
+function updateSelectedCountText() {
+  const selectedEl = document.getElementById('abs-care-selected-count');
+  if (!selectedEl) return;
+  const checkedCount = document.querySelectorAll('.abs-care-check:checked').length;
+  selectedEl.textContent = `선택 ${checkedCount}건 저장대상`;
+}
+
+function renderChannelRadiosAndInputsHtml(row, idx, compact = false) {
+  const activeCh = normalizeChannelKey(row.activeChannel || 'contact');
+  const hCls = compact ? 'h-[25px] text-[10px]' : 'h-[27px] text-[11px]';
+
+  const radioHtml = CARE_CHANNEL_OPTIONS.map(opt => {
+    const checked = activeCh === opt.key ? 'checked' : '';
+    return `
+      <label class="inline-flex items-center gap-0.5 cursor-pointer select-none px-1 py-0.5 rounded bg-gray-100/80 dark:bg-slate-800/80 text-[10px] font-semibold text-navy dark:text-slate-200">
+        <input type="radio" name="abs_channel_${idx}" value="${opt.key}" ${checked}
+          onchange="onAbsenteeChannelRadioChange(${idx}, this.value)"
+          class="accent-amber-600 dark:accent-amber-400 cursor-pointer" />
+        <span>${escapeHtml(opt.label)}</span>
+      </label>
+    `;
+  }).join('');
+
+  const fieldsHtml = CARE_CHANNEL_OPTIONS.map(opt => {
+    const val = row[opt.key] || '';
+    const isActive = activeCh === opt.key;
+    const activeBorder = isActive
+      ? 'border-amber-400 dark:border-gold ring-1 ring-amber-400/70'
+      : 'border-gray-300 dark:border-slate-600';
+    return `
+      <div class="flex items-center gap-1">
+        <span class="w-8 shrink-0 text-[10px] font-semibold text-gray-500 dark:text-slate-400">${escapeHtml(opt.label)}</span>
+        <input data-abs-index="${idx}" data-channel="${opt.key}" type="text"
+          value="${escapeHtml(val)}"
+          placeholder="${escapeHtml(opt.placeholder)}"
+          oninput="markAbsenteeRowChecked(${idx})"
+          class="abs-care-field flex-1 min-w-0 ${hCls} px-2 rounded border ${activeBorder} bg-white dark:bg-slate-900 text-navy dark:text-white focus:outline-none" />
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="space-y-1">
+      <div class="flex flex-wrap items-center gap-1">${radioHtml}</div>
+      <div class="space-y-1">${fieldsHtml}</div>
+    </div>
+  `;
+}
+
 export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
   const list = Array.isArray(rows) ? rows : [];
   if (!list.length) {
@@ -192,20 +344,21 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
     `;
   }
 
+  const renderCheckbox = (row, idx, isSelected = false) => `
+    <input type="checkbox" data-abs-index="${idx}" data-absent-id="${escapeHtml(row.absentId)}"
+      ${isSelected ? 'checked' : ''}
+      onchange="syncSelectAllCheckboxState()"
+      class="abs-care-check w-3.5 h-3.5 accent-amber-600 dark:accent-amber-400 cursor-pointer rounded" />
+  `;
+
   const renderStatusSelect = (row, idx) => `
     <select data-abs-index="${idx}" name="care_status_${idx}"
+      onchange="markAbsenteeRowChecked(${idx})"
       class="abs-care-status w-full h-[28px] px-1.5 rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-semibold">
       ${CARE_STATUS_OPTIONS.map(opt =>
         `<option value="${escapeHtml(opt)}" ${row.careStatus === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
       ).join('')}
     </select>
-  `;
-
-  const renderNoteInput = (row, idx) => `
-    <input data-abs-index="${idx}" name="care_note_${idx}" type="text"
-      value="${escapeHtml(row.note || '')}"
-      placeholder="연락·방문 메모"
-      class="abs-care-note w-full h-[28px] px-2 rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
   `;
 
   if (isMobile) {
@@ -214,9 +367,11 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
         ${list.map((r, idx) => `
           <div class="p-2.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] space-y-1.5">
             <div class="flex items-center justify-between gap-2">
-              <div class="font-bold text-navy dark:text-white truncate">
-                <span class="text-gray-400 mr-1">${idx + 1}.</span>${escapeHtml(r.member)}
-                <span class="ml-1 text-[10px] font-semibold text-navy dark:text-gold">[${escapeHtml(r.groupName)}]</span>
+              <div class="flex items-center gap-1.5 font-bold text-navy dark:text-white truncate">
+                ${renderCheckbox(r, idx, false)}
+                <span class="text-gray-400">${idx + 1}.</span>
+                <span class="truncate">${escapeHtml(r.member)}</span>
+                <span class="text-[10px] font-semibold text-navy dark:text-gold shrink-0">[${escapeHtml(r.groupName)}]</span>
               </div>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${getCareBadgeClass(r.careStatus)}">
                 ${escapeHtml(r.careStatus)}
@@ -227,11 +382,11 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
               <span>입력: ${escapeHtml(r.recorder || '-')}</span>
             </div>
             <div class="text-gray-700 dark:text-slate-200">
-              <span class="font-semibold text-gray-500 dark:text-slate-400">사유:</span> ${escapeHtml(r.reason || '(사유 미기재)')}
+              <span class="font-semibold text-gray-500 dark:text-slate-400">결석사유:</span> ${escapeHtml(r.reason || '(사유 미기재)')}
             </div>
-            <div class="grid grid-cols-12 gap-1.5 pt-0.5">
+            <div class="grid grid-cols-12 gap-1.5 items-start pt-0.5">
               <div class="col-span-4">${renderStatusSelect(r, idx)}</div>
-              <div class="col-span-8">${renderNoteInput(r, idx)}</div>
+              <div class="col-span-8">${renderChannelRadiosAndInputsHtml(r, idx, true)}</div>
             </div>
           </div>
         `).join('')}
@@ -244,25 +399,30 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
       <table class="w-full text-xs border-collapse">
         <thead>
           <tr class="bg-gray-200/90 dark:bg-slate-800 border-b border-gray-300 dark:border-slate-700 text-navy dark:text-white">
+            <th class="p-2 text-center font-bold w-10 border-r border-gray-300/70 dark:border-slate-700">
+              <input id="abs-care-check-all" type="checkbox" onchange="toggleSelectAllAbsenteeRows(this.checked)"
+                title="전체 선택" class="w-3.5 h-3.5 accent-amber-600 dark:accent-amber-400 cursor-pointer" />
+            </th>
             <th class="p-2 text-center font-bold w-12 border-r border-gray-300/70 dark:border-slate-700">NO</th>
             <th class="p-2 text-left font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">소그룹</th>
             <th class="p-2 text-left font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">성명</th>
-            <th class="p-2 text-center font-bold w-28 border-r border-gray-300/70 dark:border-slate-700">기수주차</th>
-            <th class="p-2 text-left font-bold border-r border-gray-300/70 dark:border-slate-700">결석사유</th>
+            <th class="p-2 text-center font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">기수주차</th>
+            <th class="p-2 text-left font-bold w-36 border-r border-gray-300/70 dark:border-slate-700">결석사유</th>
             <th class="p-2 text-center font-bold w-28 border-r border-gray-300/70 dark:border-slate-700">돌봄상태</th>
-            <th class="p-2 text-left font-bold w-40">돌봄메모</th>
+            <th class="p-2 text-left font-bold">연락 · 방문 · 메모</th>
           </tr>
         </thead>
         <tbody>
           ${list.map((r, idx) => `
-            <tr class="border-b border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <td class="p-1.5 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${idx + 1}</td>
-              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.groupName)}</td>
-              <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
-              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.weekLabel || r.dateLabel)}</td>
-              <td class="p-1.5 border-r border-gray-200/70 dark:border-slate-800">${escapeHtml(r.reason || '-')}</td>
-              <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx)}</td>
-              <td class="p-1">${renderNoteInput(r, idx)}</td>
+            <tr class="border-b border-gray-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 align-top">
+              <td class="p-2 text-center border-r border-gray-200/70 dark:border-slate-800">${renderCheckbox(r, idx, false)}</td>
+              <td class="p-2 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${idx + 1}</td>
+              <td class="p-2 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.groupName)}</td>
+              <td class="p-2 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
+              <td class="p-2 text-center border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.weekLabel || r.dateLabel)}</td>
+              <td class="p-2 border-r border-gray-200/70 dark:border-slate-800">${escapeHtml(r.reason || '-')}</td>
+              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx)}</td>
+              <td class="p-1.5">${renderChannelRadiosAndInputsHtml(r, idx, false)}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -316,14 +476,17 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
             </button>
             <button type="button" onclick="saveAbsenteeCareUpdates()"
               class="h-[28px] px-2.5 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold transition">
-              저장
+              선택 저장
             </button>
           </div>
         </div>
       </div>
 
-      <div class="flex items-center justify-between px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
-        <span>선교회장·리더 결석생 돌봄 · 출석전환 시 출석부도 출석 반영</span>
+      <div class="flex flex-wrap items-center justify-between gap-1 px-0.5 text-[10px] text-gray-500 dark:text-slate-400">
+        <div class="flex items-center gap-2">
+          <span>체크된 항목만 저장 · 출석전환 시 출석부 반영</span>
+          <span id="abs-care-selected-count" class="font-bold text-navy dark:text-gold">선택 0건 저장대상</span>
+        </div>
         <span id="abs-care-summary-text" class="font-semibold">
           총 ${filteredRows.length}명 (미확인 ${pendingCount} · 완료/전환 ${doneCount})
         </span>
@@ -362,6 +525,7 @@ export async function queryAbsenteeCareList() {
   if (container) {
     container.innerHTML = renderAbsenteeCareListHtml(filtered, getViewMode() === 'MOBILE_COMPACT');
   }
+  syncSelectAllCheckboxState();
 }
 
 async function syncAttendanceLogToPresent_(convertedItems = []) {
@@ -405,7 +569,7 @@ async function syncAttendanceLogToPresent_(convertedItems = []) {
             '출석상태': '출석'
           }
         });
-        if (upd && upd.ok) {
+        if (upd && upd.ok !== false) {
           synced += 1;
           mRow['출석상태'] = '출석';
         }
@@ -415,64 +579,168 @@ async function syncAttendanceLogToPresent_(convertedItems = []) {
   return synced;
 }
 
+function collectCheckedAbsenteeItems(currentFiltered = []) {
+  const checkedIndices = new Set(
+    Array.from(document.querySelectorAll('.abs-care-check:checked')).map(chk => Number(chk.dataset.absIndex))
+  );
+
+  const selectedItems = [];
+  currentFiltered.forEach((row, idx) => {
+    if (!checkedIndices.has(idx)) return;
+
+    const statusEl = document.querySelector(`.abs-care-status[data-abs-index="${idx}"]`);
+    const radioChecked = document.querySelector(`input[name="abs_channel_${idx}"]:checked`);
+    const contactEl = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="contact"]`);
+    const visitEl = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="visit"]`);
+    const memoEl = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="memo"]`);
+
+    selectedItems.push({
+      ...row,
+      careStatus: normalizeCareStatus(statusEl?.value ?? row.careStatus),
+      activeChannel: normalizeChannelKey(radioChecked?.value ?? row.activeChannel ?? 'contact'),
+      contact: String(contactEl?.value ?? row.contact ?? '').trim(),
+      visit: String(visitEl?.value ?? row.visit ?? '').trim(),
+      memo: String(memoEl?.value ?? row.memo ?? '').trim()
+    });
+  });
+
+  return selectedItems;
+}
+
 export async function saveAbsenteeCareUpdates() {
+  if (isSavingAbsenteeCare) {
+    alert('현재 돌봄 내역을 저장 중입니다. 잠시만 기다려 주세요.');
+    return;
+  }
+
   const currentFiltered = window._absenteeCareState?.filteredRows || [];
   if (!currentFiltered.length) {
     alert('저장할 결석생 내역이 없습니다.');
     return;
   }
 
-  const statusEls = Array.from(document.querySelectorAll('.abs-care-status'));
-  const noteEls = Array.from(document.querySelectorAll('.abs-care-note'));
-
-  const updatedItems = currentFiltered.map((row, idx) => ({
-    ...row,
-    careStatus: normalizeCareStatus(statusEls[idx]?.value || row.careStatus),
-    note: String(noteEls[idx]?.value ?? row.note ?? '').trim()
-  }));
+  const selectedItems = collectCheckedAbsenteeItems(currentFiltered);
+  if (!selectedItems.length) {
+    alert('저장할 항목의 체크박스를 먼저 선택해 주세요.');
+    return;
+  }
 
   if (!state?.currentIdToken) {
-    const byId = new Map(updatedItems.map(item => [item.absentId, item]));
+    const byId = new Map(selectedItems.map(item => [item.absentId, item]));
+    window._absenteeCareState.rawRows = (window._absenteeCareState.rawRows || []).map(r => {
+      const id = String(r['Absent_ID'] || r['absentId'] || r['Record_ID'] || r['recordId'] || '').trim();
+      const hit = byId.get(id);
+      if (!hit) return r;
+      return {
+        ...r,
+        '돌봄상태': hit.careStatus,
+        '연락': hit.contact,
+        '방문': hit.visit,
+        '메모': hit.memo
+      };
+    });
     window._absenteeCareState.rows = (window._absenteeCareState.rows || []).map(r => byId.get(r.absentId) || r);
-    window._absenteeCareState.filteredRows = updatedItems;
-    alert(`✅ [시연] 결석생 ${updatedItems.length}건의 돌봄 상태가 반영되었습니다.`);
+    alert(`✅ [시연] 선택된 결석생 ${selectedItems.length}건이 반영되었습니다.`);
     await queryAbsenteeCareList();
     return;
   }
 
-  let savedCount = 0;
-  const convertedItems = [];
-
-  for (const item of updatedItems) {
-    const res = await callApi('updateRow', {
-      sheetName: ABSENTEE_SHEET_NAME,
-      keyField: 'Absent_ID',
-      keyValue: item.absentId,
-      rowNumber: item.rowNumber || undefined,
-      updates: {
-        '돌봄상태': item.careStatus,
-        '비고': item.note
-      }
-    });
-    if (res && res.ok) {
-      savedCount += 1;
-      if (item.careStatus === '출석전환') {
-        convertedItems.push(item);
-      }
-    }
+  isSavingAbsenteeCare = true;
+  const saveBtn = document.querySelector('#absentee-care-root button[onclick*="saveAbsenteeCareUpdates"]');
+  const origBtnText = saveBtn ? saveBtn.textContent : '선택 저장';
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = `저장 중 (${selectedItems.length}건)`;
   }
 
-  const attSyncedCount = await syncAttendanceLogToPresent_(convertedItems);
-  alert(
-    `✅ 결석생 돌봄 상태 ${savedCount}건이 저장되었습니다.` +
-    (attSyncedCount > 0 ? `\n- 출석부(Attendance_Log) '출석' 반영: ${attSyncedCount}건` : '')
-  );
-  await queryAbsenteeCareList();
+  let savedCount = 0;
+  let failedCount = 0;
+  const convertedItems = [];
+
+  try {
+    const chunkSize = 2;
+    for (let i = 0; i < selectedItems.length; i += chunkSize) {
+      const chunk = selectedItems.slice(i, i + chunkSize);
+      const results = await Promise.all(
+        chunk.map(async (item) => {
+          const updatesPayload = {
+            '돌봄상태': item.careStatus,
+            '연락': item.contact,
+            '방문': item.visit,
+            '메모': item.memo
+          };
+
+          try {
+            const res = await callApi('updateRow', {
+              sheetName: ABSENTEE_SHEET_NAME,
+              keyField: item.keyField || 'Absent_ID',
+              keyValue: item.absentId,
+              rowNumber: item.rowNumber || undefined,
+              updates: updatesPayload
+            });
+            if (res && res.ok !== false) {
+              return { ok: true, item };
+            }
+            return { ok: false, item, error: res?.error || '저장 실패' };
+          } catch (err) {
+            return { ok: false, item, error: err?.message || String(err) };
+          }
+        })
+      );
+
+      for (const r of results) {
+        if (r.ok) {
+          savedCount += 1;
+          if (r.item.careStatus === '출석전환') {
+            convertedItems.push(r.item);
+          }
+        } else {
+          failedCount += 1;
+          console.warn(`[AbsenteeCareModule] ${r.item.member} 저장 실패:`, r.error);
+        }
+      }
+    }
+
+    const attSyncedCount = await syncAttendanceLogToPresent_(convertedItems);
+
+    const updatedMap = new Map(selectedItems.map(i => [i.absentId, i]));
+    window._absenteeCareState.rawRows = (window._absenteeCareState.rawRows || []).map(r => {
+      const id = String(r['Absent_ID'] || r['absentId'] || r['Record_ID'] || r['recordId'] || '').trim();
+      const matched = updatedMap.get(id);
+      if (!matched) return r;
+      return {
+        ...r,
+        '돌봄상태': matched.careStatus,
+        '연락': matched.contact,
+        '방문': matched.visit,
+        '메모': matched.memo
+      };
+    });
+
+    alert(
+      `✅ 선택된 결석생 ${savedCount}건이 저장되었습니다.` +
+      (failedCount > 0 ? `\n⚠️ 저장 실패 ${failedCount}건` : '') +
+      (attSyncedCount > 0 ? `\n- 출석부(Attendance_Log) '출석' 반영: ${attSyncedCount}건` : '')
+    );
+    await queryAbsenteeCareList();
+  } catch (err) {
+    alert(`돌봄 내역 저장 중 오류가 발생했습니다: ${err?.message || err}`);
+  } finally {
+    isSavingAbsenteeCare = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = origBtnText;
+    }
+  }
 }
 
 if (typeof window !== 'undefined') {
   window.queryAbsenteeCareList = queryAbsenteeCareList;
   window.saveAbsenteeCareUpdates = saveAbsenteeCareUpdates;
+  window.markAbsenteeRowChecked = markAbsenteeRowChecked;
+  window.onAbsenteeChannelRadioChange = onAbsenteeChannelRadioChange;
+  window.toggleSelectAllAbsenteeRows = toggleSelectAllAbsenteeRows;
+  window.syncSelectAllCheckboxState = syncSelectAllCheckboxState;
 }
 
 export class AbsenteeCareModule extends BaseModule {

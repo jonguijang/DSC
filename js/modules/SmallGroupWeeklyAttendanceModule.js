@@ -637,7 +637,7 @@ export function renderWeeklyAttendanceViewHtml(data, isMobile = false) {
       <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-1.5">
           <div class="flex flex-wrap items-center gap-1">
-            <span class="px-2 py-1 rounded-md bg-gray-200/90 dark:bg-slate-700 text-[11px] font-bold text-navy dark:text-white">소그룹</span>
+            <span class="px-2 py-1 rounded-md bg-gray-200/90 dark:bg-slate-700 text-[11px] font-bold text-navy dark:text-white">소속</span>
             ${groupSelectHtml}
             ${renderWorkStatusBadgeHtml(data)}
           </div>
