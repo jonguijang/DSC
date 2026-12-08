@@ -37,17 +37,6 @@ function normalizeCareStatus(rawStatus) {
   return '미확인';
 }
 
-function normalizeChannelKey(key) {
-  if (key === 'visit' || key === '방문') return 'visit';
-  if (key === 'memo' || key === '메모') return 'memo';
-  return 'contact';
-}
-
-function getChannelMeta(key) {
-  const ch = normalizeChannelKey(key);
-  return CARE_CHANNEL_OPTIONS.find(o => o.key === ch) || CARE_CHANNEL_OPTIONS[0];
-}
-
 function extractCareFieldsFromRow(r = {}) {
   const contact = String(r['연락'] ?? r.contact ?? '').trim();
   const visit = String(r['방문'] ?? r.visit ?? '').trim();
@@ -60,14 +49,7 @@ function extractCareFieldsFromRow(r = {}) {
     ''
   ).trim();
 
-  let activeChannel = 'contact';
-  if (!contact && !visit && memo) {
-    activeChannel = 'memo';
-  } else if (!contact && visit) {
-    activeChannel = 'visit';
-  }
-
-  return { contact, visit, memo, activeChannel };
+  return { contact, visit, memo };
 }
 
 window._absenteeCareState = window._absenteeCareState || {
@@ -93,7 +75,7 @@ function mapAbsenteeRows(rawRows = []) {
       const reason = String(r['결석사유'] || r['사유'] || r.reason || '').trim();
       const careStatus = normalizeCareStatus(r['돌봄상태'] || r['처리상태'] || r.careStatus || '미확인');
       const recorder = sanitizeMemberName(r['입력자'] || r.recorder || '').trim();
-      const { contact, visit, memo, activeChannel } = extractCareFieldsFromRow(r);
+      const { contact, visit, memo } = extractCareFieldsFromRow(r);
 
       const rawId = String(r['Absent_ID'] || r['absentId'] || r['Record_ID'] || r['recordId'] || r['ID'] || '').trim();
       const keyField = r['Absent_ID'] !== undefined || r['absentId'] !== undefined
@@ -117,8 +99,7 @@ function mapAbsenteeRows(rawRows = []) {
         recorder,
         contact,
         visit,
-        memo,
-        activeChannel
+        memo
       };
     });
 }
@@ -244,39 +225,9 @@ export function markAbsenteeRowChecked(idx) {
   syncSelectAllCheckboxState();
 }
 
-export function onAbsenteeChannelRadioChange(idx, channelKey) {
-  const ch = normalizeChannelKey(channelKey);
-  const meta = getChannelMeta(ch);
-
-  const labelEl = document.querySelector(`.abs-care-active-label[data-abs-index="${idx}"]`);
-  const inputEl = document.querySelector(`.abs-care-active-input[data-abs-index="${idx}"]`);
-  const allHiddenInputs = Array.from(document.querySelectorAll(`.abs-care-hidden-val[data-abs-index="${idx}"]`));
-
-  if (labelEl && inputEl) {
-    const activeHidden = allHiddenInputs.find(h => h.dataset.channel === ch);
-    inputEl.dataset.activeChannel = ch;
-    inputEl.placeholder = meta.placeholder;
-    inputEl.value = activeHidden ? activeHidden.value : '';
-    labelEl.textContent = meta.label;
-    inputEl.focus();
-  }
-
+export function onAbsenteeFieldInputChange(idx, channelKey, val) {
   if (window._absenteeCareState?.filteredRows?.[idx]) {
-    window._absenteeCareState.filteredRows[idx].activeChannel = ch;
-  }
-
-  markAbsenteeRowChecked(idx);
-}
-
-export function onAbsenteeActiveInputChange(idx, val) {
-  const inputEl = document.querySelector(`.abs-care-active-input[data-abs-index="${idx}"]`);
-  const ch = normalizeChannelKey(inputEl?.dataset.activeChannel || 'contact');
-  const hiddenEl = document.querySelector(`.abs-care-hidden-val[data-abs-index="${idx}"][data-channel="${ch}"]`);
-  if (hiddenEl) {
-    hiddenEl.value = val;
-  }
-  if (window._absenteeCareState?.filteredRows?.[idx]) {
-    window._absenteeCareState.filteredRows[idx][ch] = val;
+    window._absenteeCareState.filteredRows[idx][channelKey] = val;
   }
   markAbsenteeRowChecked(idx);
 }
@@ -311,48 +262,38 @@ function updateSelectedCountText() {
   selectedEl.textContent = `선택 ${checkedCount}건 저장대상`;
 }
 
-function renderChannelRadiosHtml(row, idx) {
-  const activeCh = normalizeChannelKey(row.activeChannel || 'contact');
+function renderStatusSelect(row, idx, compact = false) {
   return `
-    <div class="inline-flex items-center gap-1.5 shrink-0">
-      ${CARE_CHANNEL_OPTIONS.map(opt => {
-        const checked = activeCh === opt.key ? 'checked' : '';
-        return `
-          <label class="inline-flex items-center gap-0.5 cursor-pointer select-none text-[10px] font-semibold text-navy dark:text-slate-200">
-            <input type="radio" name="abs_channel_${idx}" value="${opt.key}" ${checked}
-              onchange="onAbsenteeChannelRadioChange(${idx}, this.value)"
-              class="accent-amber-600 dark:accent-amber-400 cursor-pointer" />
-            <span>${escapeHtml(opt.label)}</span>
-          </label>
-        `;
-      }).join('')}
-    </div>
+    <select data-abs-index="${idx}" name="care_status_${idx}"
+      onchange="markAbsenteeRowChecked(${idx})"
+      class="abs-care-status ${compact ? 'h-[24px] px-1.5 text-[10px] shrink-0' : 'w-full h-[28px] px-1.5 text-[11px]'} rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold text-navy dark:text-white">
+      ${CARE_STATUS_OPTIONS.map(opt =>
+        `<option value="${escapeHtml(opt)}" ${row.careStatus === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
+      ).join('')}
+    </select>
   `;
 }
 
-function renderSingleActiveInputHtml(row, idx, compact = false) {
-  const activeCh = normalizeChannelKey(row.activeChannel || 'contact');
-  const meta = getChannelMeta(activeCh);
-  const currentVal = row[activeCh] || '';
-  const hCls = compact ? 'h-[26px] text-[11px]' : 'h-[28px] text-xs';
-
-  const hiddenInputs = CARE_CHANNEL_OPTIONS.map(opt => `
-    <input type="hidden" data-abs-index="${idx}" data-channel="${opt.key}"
-      value="${escapeHtml(row[opt.key] || '')}" class="abs-care-hidden-val" />
-  `).join('');
-
+function renderAllChannelInputsHtml(row, idx, compact = false) {
+  const hCls = compact ? 'h-[24px] text-[10px]' : 'h-[26px] text-[11px]';
   return `
-    ${hiddenInputs}
-    <div class="flex items-center gap-1.5 w-full">
-      <span data-abs-index="${idx}"
-        class="abs-care-active-label shrink-0 px-1.5 py-0.5 rounded bg-gray-200/80 dark:bg-slate-800 text-[10px] font-bold text-navy dark:text-gold">
-        ${escapeHtml(meta.label)}
-      </span>
-      <input data-abs-index="${idx}" data-active-channel="${escapeHtml(activeCh)}" type="text"
-        value="${escapeHtml(currentVal)}"
-        placeholder="${escapeHtml(meta.placeholder)}"
-        oninput="onAbsenteeActiveInputChange(${idx}, this.value)"
-        class="abs-care-active-input flex-1 min-w-0 ${hCls} px-2 rounded border border-amber-400 dark:border-gold bg-white dark:bg-slate-900 text-navy dark:text-white focus:outline-none" />
+    <div class="space-y-1 w-full">
+      ${CARE_CHANNEL_OPTIONS.map(opt => {
+        const val = row[opt.key] || '';
+        const hasValCls = val
+          ? 'border-amber-400/80 dark:border-gold/70 bg-amber-50/30 dark:bg-amber-950/15'
+          : 'border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900';
+        return `
+          <div class="flex items-center gap-1.5 w-full">
+            <span class="w-7 shrink-0 text-[10px] font-bold text-gray-600 dark:text-slate-300">${escapeHtml(opt.label)}</span>
+            <input data-abs-index="${idx}" data-channel="${opt.key}" type="text"
+              value="${escapeHtml(val)}"
+              placeholder="${escapeHtml(opt.placeholder)}"
+              oninput="onAbsenteeFieldInputChange(${idx}, '${opt.key}', this.value)"
+              class="abs-care-field flex-1 min-w-0 ${hCls} px-2 rounded border ${hasValCls} text-navy dark:text-white focus:outline-none focus:border-amber-500 dark:focus:border-gold" />
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
 }
@@ -372,16 +313,6 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
       ${isSelected ? 'checked' : ''}
       onchange="syncSelectAllCheckboxState()"
       class="abs-care-check w-3.5 h-3.5 accent-amber-600 dark:accent-amber-400 cursor-pointer rounded shrink-0" />
-  `;
-
-  const renderStatusSelect = (row, idx, compact = false) => `
-    <select data-abs-index="${idx}" name="care_status_${idx}"
-      onchange="markAbsenteeRowChecked(${idx})"
-      class="abs-care-status w-full ${compact ? 'h-[26px] px-1 text-[10px]' : 'h-[28px] px-1.5 text-[11px]'} rounded border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold">
-      ${CARE_STATUS_OPTIONS.map(opt =>
-        `<option value="${escapeHtml(opt)}" ${row.careStatus === opt ? 'selected' : ''}>${escapeHtml(opt)}</option>`
-      ).join('')}
-    </select>
   `;
 
   if (isMobile) {
@@ -408,12 +339,11 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
               <div class="truncate text-gray-700 dark:text-slate-200">
                 <span class="text-gray-400">사유:</span> ${escapeHtml(r.reason || '-')}
               </div>
-              ${renderChannelRadiosHtml(r, idx)}
+              ${renderStatusSelect(r, idx, true)}
             </div>
 
-            <div class="grid grid-cols-12 gap-1.5 items-center pt-0.5">
-              <div class="col-span-4">${renderStatusSelect(r, idx, true)}</div>
-              <div class="col-span-8">${renderSingleActiveInputHtml(r, idx, true)}</div>
+            <div class="pt-0.5">
+              ${renderAllChannelInputsHtml(r, idx, true)}
             </div>
           </div>
         `).join('')}
@@ -436,8 +366,7 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
             <th class="p-2 text-center font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">기수주차</th>
             <th class="p-2 text-left font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">결석사유</th>
             <th class="p-2 text-center font-bold w-28 border-r border-gray-300/70 dark:border-slate-700">돌봄상태</th>
-            <th class="p-2 text-left font-bold w-36 border-r border-gray-300/70 dark:border-slate-700">구분선택</th>
-            <th class="p-2 text-left font-bold">돌봄내용</th>
+            <th class="p-2 text-left font-bold">연락 · 방문 · 메모</th>
           </tr>
         </thead>
         <tbody>
@@ -450,8 +379,7 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
               <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.weekLabel || r.dateLabel)}</td>
               <td class="p-1.5 border-r border-gray-200/70 dark:border-slate-800">${escapeHtml(r.reason || '-')}</td>
               <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx, false)}</td>
-              <td class="p-1.5 border-r border-gray-200/70 dark:border-slate-800">${renderChannelRadiosHtml(r, idx)}</td>
-              <td class="p-1">${renderSingleActiveInputHtml(r, idx, false)}</td>
+              <td class="p-1.5">${renderAllChannelInputsHtml(r, idx, false)}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -618,32 +546,16 @@ function collectCheckedAbsenteeItems(currentFiltered = []) {
     if (!checkedIndices.has(idx)) return;
 
     const statusEl = document.querySelector(`.abs-care-status[data-abs-index="${idx}"]`);
-    const radioChecked = document.querySelector(`input[name="abs_channel_${idx}"]:checked`);
-    const activeInputEl = document.querySelector(`.abs-care-active-input[data-abs-index="${idx}"]`);
-
-    const contactHidden = document.querySelector(`.abs-care-hidden-val[data-abs-index="${idx}"][data-channel="contact"]`);
-    const visitHidden = document.querySelector(`.abs-care-hidden-val[data-abs-index="${idx}"][data-channel="visit"]`);
-    const memoHidden = document.querySelector(`.abs-care-hidden-val[data-abs-index="${idx}"][data-channel="memo"]`);
-
-    const activeCh = normalizeChannelKey(radioChecked?.value ?? activeInputEl?.dataset.activeChannel ?? row.activeChannel ?? 'contact');
-    let contact = String(contactHidden?.value ?? row.contact ?? '').trim();
-    let visit = String(visitHidden?.value ?? row.visit ?? '').trim();
-    let memo = String(memoHidden?.value ?? row.memo ?? '').trim();
-
-    if (activeInputEl) {
-      const curVal = String(activeInputEl.value ?? '').trim();
-      if (activeCh === 'contact') contact = curVal;
-      if (activeCh === 'visit') visit = curVal;
-      if (activeCh === 'memo') memo = curVal;
-    }
+    const contactEl = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="contact"]`);
+    const visitEl = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="visit"]`);
+    const memoEl = document.querySelector(`.abs-care-field[data-abs-index="${idx}"][data-channel="memo"]`);
 
     selectedItems.push({
       ...row,
       careStatus: normalizeCareStatus(statusEl?.value ?? row.careStatus),
-      activeChannel: activeCh,
-      contact,
-      visit,
-      memo
+      contact: String(contactEl?.value ?? row.contact ?? '').trim(),
+      visit: String(visitEl?.value ?? row.visit ?? '').trim(),
+      memo: String(memoEl?.value ?? row.memo ?? '').trim()
     });
   });
 
@@ -781,8 +693,7 @@ if (typeof window !== 'undefined') {
   window.queryAbsenteeCareList = queryAbsenteeCareList;
   window.saveAbsenteeCareUpdates = saveAbsenteeCareUpdates;
   window.markAbsenteeRowChecked = markAbsenteeRowChecked;
-  window.onAbsenteeChannelRadioChange = onAbsenteeChannelRadioChange;
-  window.onAbsenteeActiveInputChange = onAbsenteeActiveInputChange;
+  window.onAbsenteeFieldInputChange = onAbsenteeFieldInputChange;
   window.toggleSelectAllAbsenteeRows = toggleSelectAllAbsenteeRows;
   window.syncSelectAllCheckboxState = syncSelectAllCheckboxState;
 }
