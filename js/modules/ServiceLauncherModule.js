@@ -49,6 +49,7 @@ const PROGRAM_ICON_MAP = {
   PGM_PRAYER: '🙏',
   PGM_E_RECEIPT: '🧾',
   PGM_E_VOUCHER: '📑',
+  HUB_VOUCHER: '📑',
   PGM_BGM_ADMIN: '🎵',
   PGM_MEDIA_QT: '▶️',
   PGM_CHURCH_INFO: '⛪'
@@ -66,8 +67,28 @@ const PROGRAM_MODULE_KEY_MAP = {
   PGM_BOOK_REQ: 'bookRequest',
   PGM_DARAKBANG: 'darakbang',
   PGM_BGM_ADMIN: 'bgmAdmin',
-  PGM_E_VOUCHER: 'eVoucher'
+  PGM_E_VOUCHER: 'eVoucher',
+  HUB_VOUCHER: 'eVoucher'
 };
+
+function resolveModuleKeyForService(programId, title, sheet) {
+  const cleanId = String(programId || '').trim();
+  const cleanTitle = String(title || '').trim();
+  const cleanSheet = String(sheet || '').trim();
+
+  if (PROGRAM_MODULE_KEY_MAP[cleanId]) {
+    return PROGRAM_MODULE_KEY_MAP[cleanId];
+  }
+  if (
+    cleanId.includes('VOUCHER') ||
+    cleanTitle.includes('지불결의서') ||
+    cleanSheet === 'Payment_Vouchers' ||
+    cleanSheet === '결재문서'
+  ) {
+    return 'eVoucher';
+  }
+  return '';
+}
 
 export const PORTAL_SERVICES = [
   { id: 'PGM_PROG_AUTH', icon: '🛡️', title: '프로그램·RBAC 권한관리', desc: '프로그램 사용여부 및 5단계 권한 제어', minRole: 5, active: true, sheet: 'Portal_Programs' },
@@ -83,7 +104,7 @@ export const PORTAL_SERVICES = [
   { id: 'PGM_ABSENTEE_CARE', icon: '🩺', title: '결석생 돌봄 관리', desc: '선교회장·리더 결석생 사유 조회 및 돌봄상태 관리', minRole: 2, active: true, moduleKey: 'absenteeCare', sheet: 'Absentee_Care' },
   { id: 'PGM_PRAYER', icon: '🙏', title: '중보기도신청', desc: '전체/교역자 비공개 기도제목 등록', minRole: 2, active: true, sheet: 'Prayer_Requests' },
   { id: 'PGM_E_RECEIPT', icon: '🧾', title: '전자신청_기부금영수증', desc: '기부금영수증 발급 신청 및 조회', minRole: 2, active: true, sheet: 'Donation_Receipts' },
-  { id: 'PGM_E_VOUCHER', icon: '📑', title: '전자결재_지불결의서', desc: '부서 지출결의서 기안 및 결재', minRole: 4, active: true, sheet: 'Payment_Vouchers' },
+  { id: 'PGM_E_VOUCHER', icon: '📑', title: '전자결재_지불결의서', desc: '부서 지출결의서 기안 및 결재', minRole: 4, active: true, moduleKey: 'eVoucher', sheet: 'Payment_Vouchers' },
   { id: 'PGM_BGM_ADMIN', icon: '🎵', title: 'BGM 곡 관리 (Lv.5)', desc: '통합DB BGM 곡 추가·삭제·선택', minRole: 5, active: true, moduleKey: 'bgmAdmin' },
   { id: 'PGM_MEDIA_QT', icon: '▶️', title: '온라인예배·갓모닝 새벽묵상', desc: '설교 및 갓모닝 새벽묵상 안내', minRole: 1, active: true, sheet: 'Site_Contents' },
   { id: 'PGM_CHURCH_INFO', icon: '⛪', title: '교회소개·예배안내·7대 헌금', desc: '교회 안내, 오시는 길, 헌금 설명', minRole: 1, active: true, sheet: 'Site_Contents' },
@@ -114,7 +135,7 @@ function extractSheetNameFromRef(refText = '') {
     'Portal_Programs', 'Users_Master', 'System_Logs', 'Worship_Reservations',
     'Attendance_Log', 'Absentee_Care', 'Weekly_Duties', 'Talent_Ledger', 'Talent_Master',
     'Offerings_Log', 'Book_Requests', 'SmallGroup_Master', 'SmallGroup_Reports',
-    'Prayer_Requests', 'Donation_Receipts', 'Payment_Vouchers', 'Site_Contents',
+    'Prayer_Requests', 'Donation_Receipts', 'Payment_Vouchers', '결재문서', 'Site_Contents',
     'BGM_Tracks', 'Suggestions', 'Staff_Votes', 'Checklists_Log',
     'Dept_Budgets', 'Minutes_Archive', 'Key_Projects', 'Contracts_Admin'
   ];
@@ -140,8 +161,10 @@ export function mapPortalProgramRowToService(row = {}, idx = 0) {
   ).trim();
   const minRole = parseMinRoleLevel(row['최소권한코드'] || row.minRoleCode || '');
   const order = Number(row['정렬순서'] ?? row.order ?? (idx + 1) * 10);
-  const moduleKey = fallbackMeta.moduleKey || PROGRAM_MODULE_KEY_MAP[programId] || '';
   const sheet = fallbackMeta.sheet || extractSheetNameFromRef(row['연동시트_및_참조소스'] || '');
+  const moduleKey =
+    fallbackMeta.moduleKey ||
+    resolveModuleKeyForService(programId, title, sheet);
   const icon = fallbackMeta.icon || PROGRAM_ICON_MAP[programId] || '📌';
 
   return {
@@ -465,8 +488,11 @@ export async function openServiceById(id) {
   document.getElementById('modal-title').textContent = srv.title;
   document.getElementById('modal-subtitle').textContent = srv.desc || '';
 
-  if (srv.moduleKey && modMap[srv.moduleKey]) {
-    const Mod = modMap[srv.moduleKey];
+  const effectiveModuleKey =
+    srv.moduleKey || resolveModuleKeyForService(srv.id, srv.title, srv.sheet);
+
+  if (effectiveModuleKey && modMap[effectiveModuleKey]) {
+    const Mod = modMap[effectiveModuleKey];
     const mod = new Mod({ viewMode: getViewMode() });
     body.innerHTML = `<div class="py-8 text-center text-xs text-gray-500">⏳ 불러오는 중...</div>`;
     modal.classList.remove('hidden');
