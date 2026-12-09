@@ -155,6 +155,12 @@ export class EApprovalVoucherModule {
     return roleLv >= 3;
   }
 
+  extractStepFromStatus(statusRaw) {
+    const m = String(statusRaw || '').match(/([1-4])차결재대기/);
+    if (m) return Number(m[1]);
+    return null;
+  }
+
   normalizeStatusItem(item = {}, idx = 0) {
     const docNo = String(item.docId || item.Doc_No || `PAY-${idx + 1}`).trim();
     const draftDate = String(item.requestDate || '-').trim();
@@ -164,7 +170,7 @@ export class EApprovalVoucherModule {
     const amount = item.amountNumber ?? 0;
     const statusRaw = String(item.statusRaw || '1차결재대기').trim();
     const stageType = String(item.stageType || 'PENDING').toUpperCase();
-    const currentStep = item.currentStep ? Number(item.currentStep) : null;
+    const currentStep = item.currentStep ? Number(item.currentStep) : this.extractStepFromStatus(statusRaw);
     const approvalUrl = String(
       item.approvalUrl ||
       (stageType === 'PENDING' && currentStep
@@ -444,12 +450,35 @@ export class EApprovalVoucherModule {
   }
 
   getApprovalPageUrl(item) {
-    if (!item) return '';
-    if (item.approvalUrl) return item.approvalUrl;
-    if (this.isPendingForMe(item) && item.currentStep) {
-      return `${VOUCHER_WEBAPP_URL}?docId=${encodeURIComponent(item.Doc_No)}&step=${item.currentStep}`;
+    if (!item || this.isCompletedStatus(item)) return '';
+
+    const docNo = String(item.Doc_No || '').trim();
+    const step = Number(item.currentStep) || this.extractStepFromStatus(item['결재진행상태']) || 1;
+
+    if (item.approvalUrl) {
+      try {
+        const parsedUrl = new URL(item.approvalUrl);
+        if (!parsedUrl.searchParams.get('docId') && docNo) {
+          parsedUrl.searchParams.set('docId', docNo);
+        }
+        if (!parsedUrl.searchParams.get('step')) {
+          parsedUrl.searchParams.set('step', String(step));
+        }
+        if (!parsedUrl.searchParams.get('authuser')) {
+          parsedUrl.searchParams.set('authuser', '1');
+        }
+        return parsedUrl.toString();
+      } catch (e) {
+        // URL 파싱 실패 시 기본 조합으로 폴백
+      }
     }
-    return '';
+
+    if (!docNo) return '';
+    const url = new URL(VOUCHER_WEBAPP_URL);
+    url.searchParams.set('docId', docNo);
+    url.searchParams.set('step', String(step));
+    url.searchParams.set('authuser', '1');
+    return url.toString();
   }
 
   findItemByDocNo(docNo) {
