@@ -1,7 +1,7 @@
 import { ROLE_LEVEL } from '../core/config.js';
 import { state, getViewMode } from '../core/state.js';
 
-// 지불결의서 GAS 웹앱 기본 URL (4종 결재함 API, 지출번호 저장 API 및 결재화면 ?docId=...&step=... 공용)
+// 지불결의서 GAS 웹앱 기본 URL (4종 결재함 API, 결의/지출번호 저장 API 및 결재화면 ?docId=...&step=... 공용)
 const VOUCHER_WEBAPP_URL =
   'https://script.google.com/macros/s/AKfycbzj1IsZgQrvbtET2bPos8NoBWJL77Zu5gkib-niYrKa0zKOV1Dx3_51pCorx9ipn01xQw/exec';
 
@@ -135,9 +135,9 @@ export class EApprovalVoucherModule {
     this.isLive = false;
     this.lastError = '';
     this.currentLookupEmail = '';
-    this.savingExpenseNo = false;
-    this.expenseSaveMsg = '';
-    this.expenseSaveError = false;
+    this.savingNumbers = false;
+    this.numberSaveMsg = '';
+    this.numberSaveError = false;
     this._keydownHandler = null;
   }
 
@@ -147,7 +147,7 @@ export class EApprovalVoucherModule {
     return '';
   }
 
-  canEditExpenseNo() {
+  canEditNumbers() {
     const email = this.resolveUserEmail();
     if (email && FINANCE_ADMIN_EMAILS.includes(email)) return true;
     if (Array.isArray(this.matchedGroups) && this.matchedGroups.includes('finance@dsc.or.kr')) return true;
@@ -200,8 +200,8 @@ export class EApprovalVoucherModule {
   async loadRecords() {
     this.lastError = '';
     this.detailOpen = false;
-    this.expenseSaveMsg = '';
-    this.expenseSaveError = false;
+    this.numberSaveMsg = '';
+    this.numberSaveError = false;
     this.matchedGroups = [];
     const userEmail = this.resolveUserEmail();
     this.currentLookupEmail = userEmail;
@@ -358,15 +358,15 @@ export class EApprovalVoucherModule {
     return rawList;
   }
 
-  updateItemExpenseNoInState(docNo, nextExpenseNo, nextResolutionNo, nextPdfUrl) {
-    const cleanExp = String(nextExpenseNo ?? '').trim();
+  updateItemNumbersInState(docNo, nextResolutionNo, nextExpenseNo, nextPdfUrl) {
     const cleanRes = nextResolutionNo !== undefined ? String(nextResolutionNo ?? '').trim() : undefined;
+    const cleanExp = nextExpenseNo !== undefined ? String(nextExpenseNo ?? '').trim() : undefined;
     const cleanPdf = nextPdfUrl !== undefined ? String(nextPdfUrl ?? '').trim() : undefined;
 
     const patchItem = rec => {
       if (!rec || rec.Doc_No !== docNo) return;
-      rec.expenseNo = cleanExp;
       if (cleanRes !== undefined) rec.resolutionNo = cleanRes;
+      if (cleanExp !== undefined) rec.expenseNo = cleanExp;
       if (cleanPdf !== undefined && cleanPdf) rec.pdfUrl = cleanPdf;
     };
 
@@ -376,52 +376,53 @@ export class EApprovalVoucherModule {
     });
   }
 
-  async saveExpenseNo(docNo, expenseNoInputVal, root) {
+  async saveNumbers(docNo, resolutionNoInputVal, expenseNoInputVal, root) {
     const item = this.findItemByDocNo(docNo);
-    if (!item || this.savingExpenseNo) return;
+    if (!item || this.savingNumbers) return;
 
-    if (!this.canEditExpenseNo()) {
-      this.expenseSaveError = true;
-      this.expenseSaveMsg = '지출번호는 교회재무(관리자)만 등록·수정할 수 있습니다.';
+    if (!this.canEditNumbers()) {
+      this.numberSaveError = true;
+      this.numberSaveMsg = '결의번호/지출번호는 교회재무(관리자)만 등록·수정할 수 있습니다.';
       this.openDetailModal(docNo, root);
       return;
     }
 
+    const nextResolutionNo = String(resolutionNoInputVal ?? '').trim();
     const nextExpenseNo = String(expenseNoInputVal ?? '').trim();
-    this.savingExpenseNo = true;
-    this.expenseSaveMsg = '';
-    this.expenseSaveError = false;
+    this.savingNumbers = true;
+    this.numberSaveMsg = '';
+    this.numberSaveError = false;
     this.openDetailModal(docNo, root);
 
     try {
       const res = await fetchVoucherApi({
         action: 'set_resolution',
         docId: docNo,
-        resolutionNo: item.resolutionNo || '',
+        resolutionNo: nextResolutionNo,
         expenseNo: nextExpenseNo,
         actorEmail: this.resolveUserEmail()
       });
 
       const isOk = Boolean(res && (res.ok || res.status === 'SUCCESS'));
       if (!isOk) {
-        this.expenseSaveError = true;
-        this.expenseSaveMsg = (res && res.message) || '지출번호 저장에 실패했습니다.';
+        this.numberSaveError = true;
+        this.numberSaveMsg = (res && res.message) || '결의번호/지출번호 저장에 실패했습니다.';
       } else {
         const updatedItem = res.item || {};
-        this.updateItemExpenseNoInState(
+        this.updateItemNumbersInState(
           docNo,
+          updatedItem.resolutionNo !== undefined ? updatedItem.resolutionNo : nextResolutionNo,
           updatedItem.expenseNo !== undefined ? updatedItem.expenseNo : nextExpenseNo,
-          updatedItem.resolutionNo !== undefined ? updatedItem.resolutionNo : item.resolutionNo,
           updatedItem.pdfUrl || res.pdfUrl || ''
         );
-        this.expenseSaveError = false;
-        this.expenseSaveMsg = res.message || '지출번호가 저장되었습니다.';
+        this.numberSaveError = false;
+        this.numberSaveMsg = res.message || '결의번호 및 지출번호가 저장되었습니다.';
       }
     } catch (err) {
-      this.expenseSaveError = true;
-      this.expenseSaveMsg = err && err.message ? err.message : '저장 중 오류가 발생했습니다.';
+      this.numberSaveError = true;
+      this.numberSaveMsg = err && err.message ? err.message : '저장 중 오류가 발생했습니다.';
     } finally {
-      this.savingExpenseNo = false;
+      this.savingNumbers = false;
       const container = root || document.getElementById('modal-body');
       if (container) {
         const currentExpenseFilter = this.expenseFilter;
@@ -485,7 +486,8 @@ export class EApprovalVoucherModule {
     const isVisible = Boolean(this.detailOpen && item);
     const status = item ? String(item['결재진행상태'] || '1차결재대기') : '';
     const approvalUrl = item ? this.getApprovalPageUrl(item) : '';
-    const canEdit = this.canEditExpenseNo();
+    const canEdit = this.canEditNumbers();
+    const resolutionVal = item ? String(item.resolutionNo ?? '') : '';
     const expenseVal = item ? String(item.expenseNo ?? '') : '';
 
     return `
@@ -534,27 +536,39 @@ export class EApprovalVoucherModule {
                     <dt class="text-[10px] text-gray-400 dark:text-slate-400">결재진행상황</dt>
                     <dd class="font-semibold text-xs text-navy dark:text-slate-100 mt-0.5 break-words leading-relaxed">${escapeHtml(status)}</dd>
                   </div>
-                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700">
-                    <label for="ev-expense-no-input" class="block text-[10px] text-gray-400 dark:text-slate-400 mb-1">
-                      지출번호 ${canEdit ? '<span class="text-amber-600 dark:text-gold font-semibold">(교회재무 등록)</span>' : '<span class="text-gray-400">(교회재무 전용)</span>'}
-                    </label>
-                    <div class="flex items-center gap-2">
-                      <input type="text" id="ev-expense-no-input"
-                        value="${escapeHtml(expenseVal)}"
-                        placeholder="${canEdit ? '지출번호 입력' : '미등록'}"
-                        ${(!canEdit || this.savingExpenseNo) ? 'disabled' : ''}
-                        class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-navy dark:text-white disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:border-amber-500 dark:focus:border-gold" />
-                      ${canEdit
-                        ? `<button type="button" id="ev-expense-save-btn" data-doc-no="${escapeHtml(item.Doc_No)}"
-                             ${this.savingExpenseNo ? 'disabled' : ''}
-                             class="px-3 py-1.5 rounded-lg bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-xs shrink-0 transition disabled:opacity-60">
-                             ${this.savingExpenseNo ? '저장 중...' : '저장'}
-                           </button>`
-                        : ''}
+                  <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/80 border border-gray-200/80 dark:border-slate-700 space-y-2.5">
+                    <div>
+                      <label for="ev-resolution-no-input" class="block text-[10px] text-gray-400 dark:text-slate-400 mb-1">
+                        결의번호 ${canEdit ? '<span class="text-amber-600 dark:text-gold font-semibold">(교회재무 등록·수정)</span>' : '<span class="text-gray-400">(교회재무 전용)</span>'}
+                      </label>
+                      <input type="text" id="ev-resolution-no-input"
+                        value="${escapeHtml(resolutionVal)}"
+                        placeholder="${canEdit ? '결의번호 입력' : '미등록'}"
+                        ${(!canEdit || this.savingNumbers) ? 'disabled' : ''}
+                        class="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-navy dark:text-white disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:border-amber-500 dark:focus:border-gold" />
                     </div>
-                    ${this.expenseSaveMsg
-                      ? `<div class="mt-1.5 text-[11px] font-semibold ${this.expenseSaveError ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}">
-                           ${escapeHtml(this.expenseSaveMsg)}
+                    <div>
+                      <label for="ev-expense-no-input" class="block text-[10px] text-gray-400 dark:text-slate-400 mb-1">
+                        지출번호 ${canEdit ? '<span class="text-amber-600 dark:text-gold font-semibold">(교회재무 등록)</span>' : '<span class="text-gray-400">(교회재무 전용)</span>'}
+                      </label>
+                      <div class="flex items-center gap-2">
+                        <input type="text" id="ev-expense-no-input"
+                          value="${escapeHtml(expenseVal)}"
+                          placeholder="${canEdit ? '지출번호 입력' : '미등록'}"
+                          ${(!canEdit || this.savingNumbers) ? 'disabled' : ''}
+                          class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-navy dark:text-white disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:border-amber-500 dark:focus:border-gold" />
+                        ${canEdit
+                          ? `<button type="button" id="ev-number-save-btn" data-doc-no="${escapeHtml(item.Doc_No)}"
+                               ${this.savingNumbers ? 'disabled' : ''}
+                               class="px-3 py-1.5 rounded-lg bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-bold text-xs shrink-0 transition disabled:opacity-60">
+                               ${this.savingNumbers ? '저장 중...' : '저장'}
+                             </button>`
+                          : ''}
+                      </div>
+                    </div>
+                    ${this.numberSaveMsg
+                      ? `<div class="text-[11px] font-semibold ${this.numberSaveError ? 'text-red-600 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}">
+                           ${escapeHtml(this.numberSaveMsg)}
                          </div>`
                       : ''}
                   </div>
@@ -617,6 +631,9 @@ export class EApprovalVoucherModule {
          </div>`
       : currentList.map(item => {
           const isSelected = this.detailOpen && selectedItem && item.Doc_No === selectedItem.Doc_No;
+          const resTag = item.resolutionNo
+            ? `<span class="ml-1.5 text-amber-700 dark:text-gold font-semibold">· 결의번호 ${escapeHtml(item.resolutionNo)}</span>`
+            : '';
           const expTag = item.expenseNo
             ? `<span class="ml-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">· 지출번호 ${escapeHtml(item.expenseNo)}</span>`
             : '';
@@ -630,7 +647,7 @@ export class EApprovalVoucherModule {
                 <span class="text-[11px] sm:text-xs font-extrabold text-amber-700 dark:text-gold shrink-0">${escapeHtml(formatKrw(item['청구금액']))}</span>
               </div>
               <div class="text-[10px] text-gray-500 dark:text-slate-400 mt-1 break-words leading-snug">
-                ${escapeHtml(item['부서명'])} · ${escapeHtml(item['기안자'])} · ${escapeHtml(item['기안일자'])}${expTag}
+                ${escapeHtml(item['부서명'])} · ${escapeHtml(item['기안자'])} · ${escapeHtml(item['기안일자'])}${resTag}${expTag}
               </div>
               <div class="text-[10px] font-semibold text-gray-600 dark:text-slate-300 mt-1 break-all sm:break-words leading-relaxed">
                 ${escapeHtml(item['결재진행상태'])}
@@ -714,8 +731,8 @@ export class EApprovalVoucherModule {
 
   closeDetailModal(root) {
     this.detailOpen = false;
-    this.expenseSaveMsg = '';
-    this.expenseSaveError = false;
+    this.numberSaveMsg = '';
+    this.numberSaveError = false;
     const container = root || document.getElementById('modal-body');
     const modalEl = container ? container.querySelector('#ev-detail-modal') : document.getElementById('ev-detail-modal');
     if (modalEl) {
@@ -734,8 +751,8 @@ export class EApprovalVoucherModule {
     const item = this.findItemByDocNo(docNo);
     if (!item) return;
     if (this.selectedDocNo !== item.Doc_No) {
-      this.expenseSaveMsg = '';
-      this.expenseSaveError = false;
+      this.numberSaveMsg = '';
+      this.numberSaveError = false;
     }
     this.selectedDocNo = item.Doc_No;
     this.detailOpen = true;
@@ -778,7 +795,8 @@ export class EApprovalVoucherModule {
 
     const closeBtn = detailModal.querySelector('#ev-detail-close-btn');
     const closeSecondaryBtn = detailModal.querySelector('#ev-detail-close-secondary');
-    const saveBtn = detailModal.querySelector('#ev-expense-save-btn');
+    const saveBtn = detailModal.querySelector('#ev-number-save-btn');
+    const resolutionInput = detailModal.querySelector('#ev-resolution-no-input');
     const expenseInput = detailModal.querySelector('#ev-expense-no-input');
 
     if (closeBtn) {
@@ -799,8 +817,9 @@ export class EApprovalVoucherModule {
       saveBtn.addEventListener('click', e => {
         e.stopPropagation();
         const targetDocNo = saveBtn.dataset.docNo || this.selectedDocNo;
-        const val = expenseInput ? expenseInput.value : '';
-        this.saveExpenseNo(targetDocNo, val, moduleRoot.parentElement);
+        const resVal = resolutionInput ? resolutionInput.value : '';
+        const expVal = expenseInput ? expenseInput.value : '';
+        this.saveNumbers(targetDocNo, resVal, expVal, moduleRoot.parentElement);
       });
     }
 
@@ -827,8 +846,8 @@ export class EApprovalVoucherModule {
         this.activeBox = nextBox;
         this.selectedDocNo = '';
         this.detailOpen = false;
-        this.expenseSaveMsg = '';
-        this.expenseSaveError = false;
+        this.numberSaveMsg = '';
+        this.numberSaveError = false;
         this.refreshInModal(root);
       });
     });
