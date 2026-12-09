@@ -47,6 +47,7 @@ function buildMailboxApiUrl(params = {}) {
     url.searchParams.set('actorEmail', String(params.actorEmail).trim().toLowerCase());
   }
   if (params.limit) url.searchParams.set('limit', String(params.limit));
+  url.searchParams.set('_t', String(Date.now()));
   return url.toString();
 }
 
@@ -133,12 +134,14 @@ export class EApprovalVoucherModule {
     this.selectedDocNo = '';
     this.detailOpen = false; // 리스트 항목 클릭 시 팝업 표시
     this.isLive = false;
+    this.isReloading = false;
     this.lastError = '';
     this.currentLookupEmail = '';
     this.savingNumbers = false;
     this.numberSaveMsg = '';
     this.numberSaveError = false;
     this._keydownHandler = null;
+    this._popupWatcher = null;
   }
 
   resolveUserEmail() {
@@ -203,11 +206,16 @@ export class EApprovalVoucherModule {
     };
   }
 
-  async loadRecords() {
+  async loadRecords({ preserveSelection = false } = {}) {
+    const prevSelected = preserveSelection ? this.selectedDocNo : '';
+    const prevDetailOpen = preserveSelection ? this.detailOpen : false;
+
     this.lastError = '';
-    this.detailOpen = false;
-    this.numberSaveMsg = '';
-    this.numberSaveError = false;
+    if (!preserveSelection) {
+      this.detailOpen = false;
+      this.numberSaveMsg = '';
+      this.numberSaveError = false;
+    }
     this.matchedGroups = [];
     const userEmail = this.resolveUserEmail();
     this.currentLookupEmail = userEmail;
@@ -280,7 +288,59 @@ export class EApprovalVoucherModule {
       this.isLive = false;
       this.lastError = err && err.message ? err.message : '조회 실패';
     }
-    this.selectedDocNo = '';
+
+    if (preserveSelection && prevSelected && this.findItemByDocNo(prevSelected)) {
+      this.selectedDocNo = prevSelected;
+      this.detailOpen = prevDetailOpen;
+    } else {
+      this.selectedDocNo = '';
+      this.detailOpen = false;
+    }
+  }
+
+  async reloadRecords(containerEl) {
+    if (this.isReloading) return;
+    this.isReloading = true;
+
+    const root = containerEl || document.getElementById('modal-body');
+    const btn = root ? root.querySelector('#ev-reload-btn') : document.getElementById('ev-reload-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('opacity-60', 'cursor-not-allowed');
+      const icon = btn.querySelector('svg');
+      if (icon) icon.classList.add('animate-spin');
+    }
+
+    try {
+      await this.loadRecords({ preserveSelection: false });
+      const targetRoot = containerEl || document.getElementById('modal-body');
+      if (targetRoot) {
+        this.refreshInModal(targetRoot);
+      }
+    } finally {
+      this.isReloading = false;
+    }
+  }
+
+  watchApprovalPopup(popupWin, containerEl) {
+    if (!popupWin) return;
+    if (this._popupWatcher) {
+      clearInterval(this._popupWatcher);
+      this._popupWatcher = null;
+    }
+
+    this._popupWatcher = setInterval(() => {
+      if (!popupWin || popupWin.closed) {
+        clearInterval(this._popupWatcher);
+        this._popupWatcher = null;
+        setTimeout(() => {
+          const targetRoot = containerEl || document.getElementById('modal-body');
+          if (targetRoot && document.body.contains(targetRoot)) {
+            this.reloadRecords(targetRoot);
+          }
+        }, 400);
+      }
+    }, 600);
   }
 
   isRejectedStatus(item) {
@@ -624,7 +684,7 @@ export class EApprovalVoucherModule {
                     닫기
                   </button>
                   ${approvalUrl
-                    ? `<a href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
+                    ? `<a id="ev-approval-link" href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
                          class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-extrabold text-xs transition shadow-sm">
                          결재이동하기 ↗
                        </a>`
@@ -695,7 +755,18 @@ export class EApprovalVoucherModule {
       <div id="evoucher-module-root" class="space-y-2.5 text-xs">
         <div class="flex items-center justify-between gap-2 text-[11px] text-gray-500 dark:text-slate-400 px-0.5">
           <span class="truncate">${statusLabel}</span>
-          <span class="shrink-0">관련 ${this.records.length}건</span>
+          <div class="inline-flex items-center gap-1.5 shrink-0">
+            <button type="button" id="ev-reload-btn" title="결재함 목록 새로고침" aria-label="결재함 목록 새로고침"
+              ${this.isReloading ? 'disabled' : ''}
+              class="inline-flex items-center justify-center w-6 h-6 rounded-lg border border-gray-300/90 dark:border-slate-600 bg-white/80 dark:bg-slate-800/90 text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-700 transition disabled:opacity-60">
+              <svg class="w-3.5 h-3.5 ${this.isReloading ? 'animate-spin' : ''}" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                <polyline points="21 3 21 9 15 9"></polyline>
+              </svg>
+            </button>
+            <span id="ev-related-count">관련 ${this.records.length}건</span>
+          </div>
         </div>
 
         <div class="flex flex-row items-start gap-2.5 sm:gap-3">
@@ -827,6 +898,7 @@ export class EApprovalVoucherModule {
     const saveBtn = detailModal.querySelector('#ev-number-save-btn');
     const resolutionInput = detailModal.querySelector('#ev-resolution-no-input');
     const expenseInput = detailModal.querySelector('#ev-expense-no-input');
+    const approvalLink = detailModal.querySelector('#ev-approval-link');
 
     if (closeBtn) {
       closeBtn.addEventListener('click', e => {
@@ -852,6 +924,17 @@ export class EApprovalVoucherModule {
       });
     }
 
+    if (approvalLink) {
+      approvalLink.addEventListener('click', () => {
+        const href = approvalLink.getAttribute('href');
+        if (!href) return;
+        const popupWin = window.open(href, '_blank', 'noopener,noreferrer');
+        if (popupWin) {
+          this.watchApprovalPopup(popupWin, moduleRoot.parentElement);
+        }
+      });
+    }
+
     detailModal.addEventListener('click', e => {
       if (e.target === detailModal) {
         this.closeDetailModal(moduleRoot.parentElement);
@@ -867,6 +950,14 @@ export class EApprovalVoucherModule {
     const moduleRoot = root.querySelector('#evoucher-module-root');
     if (!moduleRoot || moduleRoot.dataset.bound === '1') return;
     moduleRoot.dataset.bound = '1';
+
+    const reloadBtn = moduleRoot.querySelector('#ev-reload-btn');
+    if (reloadBtn) {
+      reloadBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        this.reloadRecords(root);
+      });
+    }
 
     moduleRoot.querySelectorAll('.ev-box-btn').forEach(btn => {
       btn.addEventListener('click', () => {
