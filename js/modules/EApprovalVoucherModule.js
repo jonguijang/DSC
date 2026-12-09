@@ -302,23 +302,33 @@ export class EApprovalVoucherModule {
     if (this.isReloading) return;
     this.isReloading = true;
 
-    const root = containerEl || document.getElementById('modal-body');
-    const btn = root ? root.querySelector('#ev-reload-btn') : document.getElementById('ev-reload-btn');
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.add('opacity-60', 'cursor-not-allowed');
-      const icon = btn.querySelector('svg');
-      if (icon) icon.classList.add('animate-spin');
+    const initialRoot = containerEl || document.getElementById('modal-body');
+    const initialBtn = initialRoot ? initialRoot.querySelector('#ev-reload-btn') : document.getElementById('ev-reload-btn');
+    if (initialBtn) {
+      initialBtn.disabled = true;
+      initialBtn.classList.add('opacity-60', 'cursor-not-allowed');
+      const initialIcon = initialBtn.querySelector('svg');
+      if (initialIcon) initialIcon.classList.add('animate-spin');
     }
 
     try {
       await this.loadRecords({ preserveSelection: false });
-      const targetRoot = containerEl || document.getElementById('modal-body');
-      if (targetRoot) {
+      this.isReloading = false;
+
+      const targetRoot = document.getElementById('modal-body') || containerEl;
+      if (targetRoot && document.body.contains(targetRoot)) {
         this.refreshInModal(targetRoot);
       }
     } finally {
       this.isReloading = false;
+      const latestRoot = document.getElementById('modal-body') || containerEl;
+      const latestBtn = latestRoot ? latestRoot.querySelector('#ev-reload-btn') : document.getElementById('ev-reload-btn');
+      if (latestBtn) {
+        latestBtn.disabled = false;
+        latestBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+        const latestIcon = latestBtn.querySelector('svg');
+        if (latestIcon) latestIcon.classList.remove('animate-spin');
+      }
     }
   }
 
