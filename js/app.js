@@ -152,11 +152,7 @@ Object.assign(window, {
   openDscAccountGuideModal,
   closeDscAccountGuideModal,
   switchToDscAccount: () => {
-    const targetUrl = window.location.href;
-    const loginUrl =
-      'https://accounts.google.com/ServiceLogin?hd=dsc.or.kr&continue=' +
-      encodeURIComponent(targetUrl);
-    window.open(loginUrl, '_blank', 'noopener,noreferrer');
+    window.open('https://accounts.google.com', '_blank', 'noopener,noreferrer');
   }
 });
 

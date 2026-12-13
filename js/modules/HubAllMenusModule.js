@@ -360,17 +360,7 @@ export async function openAllMenusModal(state, showToast) {
       const menuId = btn.getAttribute('data-menu-id') || '';
       const url = btn.getAttribute('data-menu-url') || '';
       if (url && /^https?:\/\//i.test(url)) {
-        let finalUrl = url;
-        if (url.includes('script.google.com')) {
-          try {
-            const parsed = new URL(url);
-            parsed.searchParams.set('hd', 'dsc.or.kr');
-            finalUrl = parsed.toString();
-          } catch (e) {
-            finalUrl = url;
-          }
-        }
-        window.open(finalUrl, '_blank', 'noopener,noreferrer');
+        window.open(url, '_blank', 'noopener,noreferrer');
         return;
       }
       if (typeof window.openServiceById === 'function') {
