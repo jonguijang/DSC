@@ -360,7 +360,10 @@ export async function openAllMenusModal(state, showToast) {
       const menuId = btn.getAttribute('data-menu-id') || '';
       const url = btn.getAttribute('data-menu-url') || '';
       if (url && /^https?:\/\//i.test(url)) {
-        window.open(url, '_blank', 'noopener,noreferrer');
+        const finalUrl = url.includes('script.google.com')
+          ? `https://accounts.google.com/AccountChooser?hd=dsc.or.kr&continue=${encodeURIComponent(url)}`
+          : url;
+        window.open(finalUrl, '_blank', 'noopener,noreferrer');
         return;
       }
       if (typeof window.openServiceById === 'function') {

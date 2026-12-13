@@ -150,7 +150,12 @@ Object.assign(window, {
     if (sel) sel.innerHTML = renderWorshipOptionsHtml(dateStr);
   },
   openDscAccountGuideModal,
-  closeDscAccountGuideModal
+  closeDscAccountGuideModal,
+  switchToDscAccount: () => {
+    const targetUrl = window.location.href;
+    const chooserUrl = `https://accounts.google.com/AccountChooser?hd=dsc.or.kr&continue=${encodeURIComponent(targetUrl)}`;
+    window.open(chooserUrl, '_blank', 'noopener,noreferrer');
+  }
 });
 
 async function init() {
