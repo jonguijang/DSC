@@ -7,6 +7,29 @@ export const DASAN_CALENDAR_ID = 'c_f495d64ea418bd98b7751aeb4e8748ae2c2da0f47dd3
 export const DASAN_CALENDAR_EMBED_URL = 'https://calendar.google.com/calendar/embed?src=c_f495d64ea418bd98b7751aeb4e8748ae2c2da0f47dd3b630866f1043024426fe%40group.calendar.google.com&ctz=Asia%2FSeoul';
 export const DASAN_CALENDAR_PUBLIC_URL = 'https://calendar.google.com/calendar/u/0/r';
 
+const CALENDAR_CACHE_STORAGE_KEY = 'dsc_public_calendar_events_v1';
+
+function readCachedCalendarEvents_() {
+  try {
+    const raw = localStorage.getItem(CALENDAR_CACHE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.events) ? parsed.events : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeCachedCalendarEvents_(events) {
+  try {
+    if (!Array.isArray(events) || !events.length) return;
+    localStorage.setItem(CALENDAR_CACHE_STORAGE_KEY, JSON.stringify({
+      savedAt: Date.now(),
+      events
+    }));
+  } catch (e) {}
+}
+
 function makeSlideSvg(title, sub, c1, c2) {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 600'>
     <defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='${c1}'/><stop offset='100%' stop-color='${c2}'/></linearGradient></defs>
@@ -94,15 +117,36 @@ function buildUpcomingFallbackEvents_(refDate = new Date()) {
 }
 
 export async function refreshDasanCalendarEvents(state, days = 30) {
-  if (!state) return false;
-  state.hubCache = state.hubCache || {};
+  const safeState = state || {};
+  safeState.hubCache = safeState.hubCache || {};
+
+  // 1순위: 공개 허브 API에서 캘린더 일정 확인 (공지사항과 동일 패턴)
   try {
-    const res = await callApi('getCalendarEvents', { days, calendarId: DASAN_CALENDAR_ID });
-    if (res && res.ok && Array.isArray(res.events)) {
-      state.hubCache.events = res.events;
+    const hubRes = await callApi('getPublicHubData', {});
+    const pubEvents = Array.isArray(hubRes?.events)
+      ? hubRes.events
+      : (Array.isArray(hubRes?.calendarEvents) ? hubRes.calendarEvents : null);
+    if (hubRes && hubRes.ok !== false && Array.isArray(pubEvents) && pubEvents.length) {
+      safeState.hubCache.events = pubEvents;
+      writeCachedCalendarEvents_(pubEvents);
       return true;
     }
   } catch (e) {}
+
+  // 2순위: 전용 캘린더 API 호출 (토큰 있으면 함께 전달)
+  try {
+    const payload = { days, calendarId: DASAN_CALENDAR_ID };
+    if (safeState.currentIdToken) {
+      payload.idToken = safeState.currentIdToken;
+    }
+    const res = await callApi('getCalendarEvents', payload);
+    if (res && res.ok !== false && Array.isArray(res.events) && res.events.length) {
+      safeState.hubCache.events = res.events;
+      writeCachedCalendarEvents_(res.events);
+      return true;
+    }
+  } catch (e) {}
+
   return false;
 }
 
@@ -140,9 +184,10 @@ export function getDasanCalendarOpenUrl(hubCache) {
 }
 
 export function getDasanCalendarEventsList(hubCache, refDate = new Date()) {
+  const cachedEvents = readCachedCalendarEvents_();
   const rawEvents = Array.isArray(hubCache?.events) && hubCache.events.length
     ? hubCache.events
-    : buildUpcomingFallbackEvents_(refDate);
+    : (cachedEvents.length ? cachedEvents : buildUpcomingFallbackEvents_(refDate));
 
   return rawEvents.map((ev, idx) => {
     const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
@@ -233,8 +278,7 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   const monthLabel = `${curYear}년 ${curMonth + 1}월`;
 
   const allEvents = getDasanCalendarEventsList(state.hubCache, now);
-  const sortedEvents = getUpcomingSortedCalendarEvents(state.hubCache, now);
-  const displayEvents = sortedEvents;
+  const displayEvents = getUpcomingSortedCalendarEvents(state.hubCache, now);
 
   const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
   const openUrl = getDasanCalendarOpenUrl(state.hubCache);
