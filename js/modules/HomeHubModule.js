@@ -14,9 +14,6 @@ import {
   DASAN_CALENDAR_EMBED_URL,
   DASAN_CALENDAR_PUBLIC_URL,
   DEFAULT_SLIDES,
-  readCachedCalendarEvents,
-  clearDasanCalendarCache,
-  refreshDasanCalendarEvents,
   getDasanCalendarEmbedUrl,
   getDasanCalendarOpenUrl,
   getDasanCalendarEventsList,
@@ -37,9 +34,6 @@ export {
   DASAN_CALENDAR_EMBED_URL,
   DASAN_CALENDAR_PUBLIC_URL,
   DEFAULT_SLIDES,
-  readCachedCalendarEvents,
-  clearDasanCalendarCache,
-  refreshDasanCalendarEvents,
   smoothVerticalSlider,
   getUpcomingWorshipSlots,
   updateCountdown,
@@ -62,17 +56,20 @@ export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
   state.hubCache = state.hubCache || {};
   await refreshSiteContentsNotices(state);
 
-  try {
-    const tasks = [refreshDasanCalendarEvents(state, { days: 31, force: true })];
-    if (state.currentIdToken) {
-      tasks.push(callApi('querySheet', { sheetName: 'Weekly_Duties' }));
-    }
-    const results = await Promise.allSettled(tasks);
-    const dutyRes = results[1];
-    if (dutyRes && dutyRes.status === 'fulfilled' && dutyRes.value?.ok && Array.isArray(dutyRes.value.rows)) {
-      state.hubCache.weeklyDutyRows = dutyRes.value.rows;
-    }
-  } catch (e) {}
+  if (state.currentIdToken) {
+    try {
+      const [calRes, dutyRes] = await Promise.allSettled([
+        callApi('getCalendarEvents', { days: 14, calendarId: DASAN_CALENDAR_ID }),
+        callApi('querySheet', { sheetName: 'Weekly_Duties' })
+      ]);
+      if (calRes.status === 'fulfilled' && calRes.value?.ok && Array.isArray(calRes.value.events)) {
+        state.hubCache.events = calRes.value.events;
+      }
+      if (dutyRes.status === 'fulfilled' && dutyRes.value?.ok && Array.isArray(dutyRes.value.rows)) {
+        state.hubCache.weeklyDutyRows = dutyRes.value.rows;
+      }
+    } catch (e) {}
+  }
 
   renderMyTab?.();
   if (showToast) showToast('📅 다산교회캘린더 및 공지·담당표를 갱신했습니다.');
@@ -225,21 +222,10 @@ export function renderHubThreeItemsView(el, state) {
       Array.isArray(cache.announcements)
     )
   );
-  const hasCalendarEvents = Boolean(
-    (Array.isArray(cache?.events) && cache.events.length) || readCachedCalendarEvents()
-  );
 
-  const tasks = [];
   if (!hasNoticeRows) {
-    tasks.push(refreshSiteContentsNotices(state));
-  }
-  if (!hasCalendarEvents) {
-    tasks.push(refreshDasanCalendarEvents(state, { days: 31, force: false }));
-  }
-
-  if (tasks.length > 0) {
-    Promise.allSettled(tasks).then(() => {
-      if (el.isConnected) {
+    refreshSiteContentsNotices(state).then(updated => {
+      if (updated && el.isConnected) {
         el.innerHTML = renderHubThreeItemsMarkup(state);
       }
     });
