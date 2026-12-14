@@ -18,6 +18,7 @@ import {
   getDasanCalendarOpenUrl,
   getDasanCalendarEventsList,
   getUpcomingSortedCalendarEvents,
+  refreshDasanCalendarEvents,
   openDasanCalendarModal,
   openScheduleLeadersModal,
   getWeeklySabbathDutyList,
@@ -47,6 +48,7 @@ export {
   getDasanCalendarOpenUrl,
   getDasanCalendarEventsList,
   getUpcomingSortedCalendarEvents,
+  refreshDasanCalendarEvents,
   openDasanCalendarModal,
   openNoticesModal,
   getWeeklySabbathDutyList,
@@ -56,19 +58,16 @@ export {
 
 export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
   state.hubCache = state.hubCache || {};
-  await refreshSiteContentsNotices(state);
+  await Promise.allSettled([
+    refreshSiteContentsNotices(state),
+    refreshDasanCalendarEvents(state, 30)
+  ]);
 
   if (state.currentIdToken) {
     try {
-      const [calRes, dutyRes] = await Promise.allSettled([
-        callApi('getCalendarEvents', { days: 14, calendarId: DASAN_CALENDAR_ID }),
-        callApi('querySheet', { sheetName: 'Weekly_Duties' })
-      ]);
-      if (calRes.status === 'fulfilled' && calRes.value?.ok && Array.isArray(calRes.value.events)) {
-        state.hubCache.events = calRes.value.events;
-      }
-      if (dutyRes.status === 'fulfilled' && dutyRes.value?.ok && Array.isArray(dutyRes.value.rows)) {
-        state.hubCache.weeklyDutyRows = dutyRes.value.rows;
+      const dutyRes = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
+      if (dutyRes?.ok && Array.isArray(dutyRes.rows)) {
+        state.hubCache.weeklyDutyRows = dutyRes.rows;
       }
     } catch (e) {}
   }
@@ -173,12 +172,15 @@ function renderHubThreeItemsMarkup(state) {
               class="w-full h-56 border-0 block" loading="lazy"></iframe>
           </div>` : `
           <div class="space-y-1">
-            ${calendarEvents.map(ev => `
+            ${calendarEvents.length ? calendarEvents.map(ev => `
               <button type="button" onclick="openScheduleLeaders(${ev.index})"
                 class="w-full px-2.5 py-1.5 rounded-lg bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-left transition">
                 <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
                 <span class="text-[10px] font-mono font-semibold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
-              </button>`).join('')}
+              </button>`).join('')
+            : `<div class="px-2.5 py-2 rounded-lg bg-skyBg/40 dark:bg-slate-800/50 text-[11px] text-gray-500 dark:text-slate-400 text-center">
+                오늘 이후 예정된 일정이 없습니다. 달력보기에서 전체 일정을 확인하세요.
+              </div>`}
           </div>`}
       </div>
 
@@ -224,9 +226,18 @@ export function renderHubThreeItemsView(el, state) {
       Array.isArray(cache.announcements)
     )
   );
+  const hasCalendarEvents = Boolean(cache && Array.isArray(cache.events) && cache.events.length > 0);
 
   if (!hasNoticeRows) {
     refreshSiteContentsNotices(state).then(updated => {
+      if (updated && el.isConnected) {
+        el.innerHTML = renderHubThreeItemsMarkup(state);
+      }
+    });
+  }
+
+  if (!hasCalendarEvents) {
+    refreshDasanCalendarEvents(state, 30).then(updated => {
       if (updated && el.isConnected) {
         el.innerHTML = renderHubThreeItemsMarkup(state);
       }

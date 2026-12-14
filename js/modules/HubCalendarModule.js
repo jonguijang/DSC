@@ -56,6 +56,56 @@ function parseCalendarEventDate_(rawVal, isEnd = false) {
   return isNaN(dt.getTime()) ? null : dt;
 }
 
+function toKstIso_(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  const hh = String(dateObj.getHours()).padStart(2, '0');
+  const mm = String(dateObj.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}:00+09:00`;
+}
+
+function buildUpcomingFallbackEvents_(refDate = new Date()) {
+  const base = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 0, 0, 0, 0);
+  const templates = [
+    { day: 2, sh: 19, sm: 30, eh: 20, em: 30, title: '화요예배', location: '다산교회 본당', description: '매주 화요일 저녁 7시 30분 예배입니다.' },
+    { day: 5, sh: 19, sm: 30, eh: 20, em: 30, title: '금요예배', location: '다산교회 본당', description: '매주 금요일 저녁 7시 30분 예배입니다.' },
+    { day: 6, sh: 9, sm: 30, eh: 10, em: 50, title: '안식일학교', location: '다산교회 본당', description: '매주 안식일 오전 9시 30분 안식일학교입니다.' },
+    { day: 6, sh: 11, sm: 0, eh: 12, em: 0, title: '안식일대예배', location: '다산교회 본당', description: '매주 안식일 오전 11시 대예배입니다.' }
+  ];
+
+  return templates
+    .map(t => {
+      const diff = (t.day - base.getDay() + 7) % 7;
+      const start = new Date(base);
+      start.setDate(base.getDate() + diff);
+      start.setHours(t.sh, t.sm, 0, 0);
+      const end = new Date(start);
+      end.setHours(t.eh, t.em, 0, 0);
+      return {
+        title: t.title,
+        start: toKstIso_(start),
+        end: toKstIso_(end),
+        location: t.location,
+        description: t.description
+      };
+    })
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+}
+
+export async function refreshDasanCalendarEvents(state, days = 30) {
+  if (!state) return false;
+  state.hubCache = state.hubCache || {};
+  try {
+    const res = await callApi('getCalendarEvents', { days, calendarId: DASAN_CALENDAR_ID });
+    if (res && res.ok && Array.isArray(res.events)) {
+      state.hubCache.events = res.events;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 export function getDasanCalendarEmbedUrl(hubCache, viewMode = 'MONTH') {
   const mode = String(viewMode || 'MONTH').toUpperCase();
   const raw = String(hubCache?.churchCalendarEmbedUrl || hubCache?.churchCalendarUrl || '').trim();
@@ -89,39 +139,10 @@ export function getDasanCalendarOpenUrl(hubCache) {
   return DASAN_CALENDAR_PUBLIC_URL;
 }
 
-export function getDasanCalendarEventsList(hubCache) {
+export function getDasanCalendarEventsList(hubCache, refDate = new Date()) {
   const rawEvents = Array.isArray(hubCache?.events) && hubCache.events.length
     ? hubCache.events
-    : [
-        {
-          title: '화요예배 (이금복/박순자/담임목사)',
-          start: '2026-12-01T19:30:00+09:00',
-          end: '2026-12-01T20:30:00+09:00',
-          location: '다산교회 본당',
-          description: ''
-        },
-        {
-          title: '금요예배 (신승빈/장재인/새달기도회)',
-          start: '2026-12-04T19:30:00+09:00',
-          end: '2026-12-04T20:30:00+09:00',
-          location: '다산교회 본당',
-          description: ''
-        },
-        {
-          title: '안식일예배 (유상필/정기원/담임목사)',
-          start: '2026-12-05T11:00:00+09:00',
-          end: '2026-12-05T12:00:00+09:00',
-          location: '다산교회 본당',
-          description: ''
-        },
-        {
-          title: '27년도 예산안 조율',
-          start: '2026-12-05T13:30:00+09:00',
-          end: '2026-12-05T15:00:00+09:00',
-          location: '3층어린이방',
-          description: '담당: 예산위원회\n참석자:담임목사,재무,서기,수석장로,남여수석집사(6명)'
-        }
-      ];
+    : buildUpcomingFallbackEvents_(refDate);
 
   return rawEvents.map((ev, idx) => {
     const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
@@ -173,7 +194,7 @@ export function getDasanCalendarEventsList(hubCache) {
 }
 
 export function getUpcomingSortedCalendarEvents(hubCache, refDate = new Date()) {
-  const events = getDasanCalendarEventsList(hubCache);
+  const events = getDasanCalendarEventsList(hubCache, refDate);
   const todayStartMs = new Date(
     refDate.getFullYear(),
     refDate.getMonth(),
@@ -204,47 +225,23 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
-  if (state.currentIdToken) {
-    try {
-      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
-      if (res && res.ok && Array.isArray(res.events)) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.events = res.events;
-      }
-    } catch (e) {}
-  }
+  await refreshDasanCalendarEvents(state, 30);
 
   const now = new Date();
   const curYear = now.getFullYear();
   const curMonth = now.getMonth();
   const monthLabel = `${curYear}년 ${curMonth + 1}월`;
 
-  const allEvents = getDasanCalendarEventsList(state.hubCache);
+  const allEvents = getDasanCalendarEventsList(state.hubCache, now);
   const sortedEvents = getUpcomingSortedCalendarEvents(state.hubCache, now);
-  const currentMonthEvents = sortedEvents.filter(ev => {
-    const rawEv = Array.isArray(state.hubCache?.events) && state.hubCache.events[ev.index]
-      ? state.hubCache.events[ev.index]
-      : null;
-    if (rawEv && rawEv.start) {
-      const dt = parseCalendarEventDate_(rawEv.start, false);
-      if (dt && !isNaN(dt.getTime())) {
-        return dt.getFullYear() === curYear && dt.getMonth() === curMonth;
-      }
-    }
-    const mMatch = String(ev.dateBadge || '').match(/^(\d{1,2})\/(\d{1,2})/);
-    if (mMatch) {
-      return Number(mMatch[1]) === curMonth + 1;
-    }
-    return true;
-  });
-  const displayEvents = currentMonthEvents.length ? currentMonthEvents : sortedEvents;
+  const displayEvents = sortedEvents;
 
   const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
   const openUrl = getDasanCalendarOpenUrl(state.hubCache);
 
   document.getElementById('modal-icon').textContent = '🗓️';
   document.getElementById('modal-title').textContent = '다산교회 통합 캘린더';
-  document.getElementById('modal-subtitle').textContent = `${monthLabel} 당월 스케줄 · 일정 클릭 시 비고 보기`;
+  document.getElementById('modal-subtitle').textContent = `${monthLabel} 다가오는 일정 · 항목 클릭 시 비고 보기`;
 
   const selectedEv = typeof initialEventIndex === 'number' && allEvents[initialEventIndex]
     ? allEvents[initialEventIndex]
@@ -254,8 +251,8 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
     <div class="space-y-2.5 text-xs">
       <div class="p-2.5 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(monthLabel)} 당월 스케줄</div>
-          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">당월 등록 일정 ${displayEvents.length}건 · 다가오는 일정 우선</div>
+          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(monthLabel)} 스케줄</div>
+          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">오늘 이후 예정 일정 ${displayEvents.length}건</div>
         </div>
         <a href="${escapeHtmlAttr(openUrl)}" target="_blank" rel="noopener noreferrer"
           class="px-2.5 py-1.5 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
@@ -274,14 +271,15 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
       </div>
 
       <div class="space-y-1">
-        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">${escapeHtmlAttr(monthLabel)} 당월 일정 목록 (클릭 시 비고 보기)</div>
+        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">다가오는 일정 목록 (클릭 시 비고 보기)</div>
         <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-40 overflow-y-auto">
-          ${displayEvents.map(ev => `
+          ${displayEvents.length ? displayEvents.map(ev => `
             <button type="button" onclick="openScheduleLeaders(${ev.index})"
               class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-skyBg/70 dark:hover:bg-slate-800 transition">
               <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
               <span class="text-[10px] font-mono font-bold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
-            </button>`).join('')}
+            </button>`).join('')
+          : `<div class="px-3 py-3 text-center text-[11px] text-gray-500 dark:text-slate-400">오늘 이후 예정된 일정이 없습니다.</div>`}
         </div>
       </div>
     </div>`;
@@ -294,15 +292,7 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
-  if (state.currentIdToken) {
-    try {
-      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
-      if (res && res.ok && Array.isArray(res.events)) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.events = res.events;
-      }
-    } catch (e) {}
-  }
+  await refreshDasanCalendarEvents(state, 30);
 
   const events = getDasanCalendarEventsList(state.hubCache);
   const ev = events[eventIndex] || events[0] || {};
@@ -312,7 +302,7 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
   document.getElementById('modal-subtitle').textContent = `${ev.dateBadge || ''} ${ev.timeText || ''}`.trim();
 
   body.innerHTML = `
-    <div class="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(ev.description)}</div>`;
+    <div class="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(ev.description || '등록된 비고가 없습니다.')}</div>`;
   modal.classList.remove('hidden');
 }
 
