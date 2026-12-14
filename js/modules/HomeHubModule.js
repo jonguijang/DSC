@@ -179,7 +179,7 @@ function renderHubThreeItemsMarkup(state) {
                 <span class="text-[10px] font-mono font-semibold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
               </button>`).join('')
             : `<div class="px-2.5 py-2 rounded-lg bg-skyBg/40 dark:bg-slate-800/50 text-[11px] text-gray-500 dark:text-slate-400 text-center">
-                오늘 이후 예정된 일정이 없습니다. 달력보기에서 전체 일정을 확인하세요.
+                표시할 캘린더 일정이 없습니다.
               </div>`}
           </div>`}
       </div>
@@ -226,7 +226,7 @@ export function renderHubThreeItemsView(el, state) {
       Array.isArray(cache.announcements)
     )
   );
-  const hasCalendarEvents = Boolean(cache && Array.isArray(cache.events) && cache.events.length > 0);
+  const hasCalendarEvents = Boolean(cache && Array.isArray(cache.events));
 
   if (!hasNoticeRows) {
     refreshSiteContentsNotices(state).then(updated => {
