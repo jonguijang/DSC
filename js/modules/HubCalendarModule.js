@@ -22,7 +22,7 @@ function readCachedCalendarEvents_() {
 
 function writeCachedCalendarEvents_(events) {
   try {
-    if (!Array.isArray(events) || !events.length) return;
+    if (!Array.isArray(events)) return;
     localStorage.setItem(CALENDAR_CACHE_STORAGE_KEY, JSON.stringify({
       savedAt: Date.now(),
       events
@@ -79,68 +79,29 @@ function parseCalendarEventDate_(rawVal, isEnd = false) {
   return isNaN(dt.getTime()) ? null : dt;
 }
 
-function toKstIso_(dateObj) {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  const hh = String(dateObj.getHours()).padStart(2, '0');
-  const mm = String(dateObj.getMinutes()).padStart(2, '0');
-  return `${y}-${m}-${d}T${hh}:${mm}:00+09:00`;
-}
-
-function buildUpcomingFallbackEvents_(refDate = new Date()) {
-  const base = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 0, 0, 0, 0);
-  const templates = [
-    { day: 2, sh: 19, sm: 30, eh: 20, em: 30, title: '화요예배', location: '다산교회 본당', description: '매주 화요일 저녁 7시 30분 예배입니다.' },
-    { day: 5, sh: 19, sm: 30, eh: 20, em: 30, title: '금요예배', location: '다산교회 본당', description: '매주 금요일 저녁 7시 30분 예배입니다.' },
-    { day: 6, sh: 9, sm: 30, eh: 10, em: 50, title: '안식일학교', location: '다산교회 본당', description: '매주 안식일 오전 9시 30분 안식일학교입니다.' },
-    { day: 6, sh: 11, sm: 0, eh: 12, em: 0, title: '안식일대예배', location: '다산교회 본당', description: '매주 안식일 오전 11시 대예배입니다.' }
-  ];
-
-  return templates
-    .map(t => {
-      const diff = (t.day - base.getDay() + 7) % 7;
-      const start = new Date(base);
-      start.setDate(base.getDate() + diff);
-      start.setHours(t.sh, t.sm, 0, 0);
-      const end = new Date(start);
-      end.setHours(t.eh, t.em, 0, 0);
-      return {
-        title: t.title,
-        start: toKstIso_(start),
-        end: toKstIso_(end),
-        location: t.location,
-        description: t.description
-      };
-    })
-    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
-}
-
 export async function refreshDasanCalendarEvents(state, days = 30) {
   const safeState = state || {};
   safeState.hubCache = safeState.hubCache || {};
 
-  // 1순위: 공개 허브 API에서 캘린더 일정 확인 (공지사항과 동일 패턴)
   try {
     const hubRes = await callApi('getPublicHubData', {});
     const pubEvents = Array.isArray(hubRes?.events)
       ? hubRes.events
       : (Array.isArray(hubRes?.calendarEvents) ? hubRes.calendarEvents : null);
-    if (hubRes && hubRes.ok !== false && Array.isArray(pubEvents) && pubEvents.length) {
+    if (hubRes && hubRes.ok !== false && Array.isArray(pubEvents)) {
       safeState.hubCache.events = pubEvents;
       writeCachedCalendarEvents_(pubEvents);
       return true;
     }
   } catch (e) {}
 
-  // 2순위: 전용 캘린더 API 호출 (토큰 있으면 함께 전달)
   try {
     const payload = { days, calendarId: DASAN_CALENDAR_ID };
     if (safeState.currentIdToken) {
       payload.idToken = safeState.currentIdToken;
     }
     const res = await callApi('getCalendarEvents', payload);
-    if (res && res.ok !== false && Array.isArray(res.events) && res.events.length) {
+    if (res && res.ok !== false && Array.isArray(res.events)) {
       safeState.hubCache.events = res.events;
       writeCachedCalendarEvents_(res.events);
       return true;
@@ -183,11 +144,10 @@ export function getDasanCalendarOpenUrl(hubCache) {
   return DASAN_CALENDAR_PUBLIC_URL;
 }
 
-export function getDasanCalendarEventsList(hubCache, refDate = new Date()) {
-  const cachedEvents = readCachedCalendarEvents_();
-  const rawEvents = Array.isArray(hubCache?.events) && hubCache.events.length
+export function getDasanCalendarEventsList(hubCache) {
+  const rawEvents = Array.isArray(hubCache?.events)
     ? hubCache.events
-    : (cachedEvents.length ? cachedEvents : buildUpcomingFallbackEvents_(refDate));
+    : readCachedCalendarEvents_();
 
   return rawEvents.map((ev, idx) => {
     const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
@@ -239,7 +199,7 @@ export function getDasanCalendarEventsList(hubCache, refDate = new Date()) {
 }
 
 export function getUpcomingSortedCalendarEvents(hubCache, refDate = new Date()) {
-  const events = getDasanCalendarEventsList(hubCache, refDate);
+  const events = getDasanCalendarEventsList(hubCache);
   const todayStartMs = new Date(
     refDate.getFullYear(),
     refDate.getMonth(),
@@ -277,7 +237,7 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   const curMonth = now.getMonth();
   const monthLabel = `${curYear}년 ${curMonth + 1}월`;
 
-  const allEvents = getDasanCalendarEventsList(state.hubCache, now);
+  const allEvents = getDasanCalendarEventsList(state.hubCache);
   const displayEvents = getUpcomingSortedCalendarEvents(state.hubCache, now);
 
   const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
@@ -323,7 +283,7 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
               <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
               <span class="text-[10px] font-mono font-bold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
             </button>`).join('')
-          : `<div class="px-3 py-3 text-center text-[11px] text-gray-500 dark:text-slate-400">오늘 이후 예정된 일정이 없습니다.</div>`}
+          : `<div class="px-3 py-3 text-center text-[11px] text-gray-500 dark:text-slate-400">표시할 캘린더 일정이 없습니다.</div>`}
         </div>
       </div>
     </div>`;
@@ -380,14 +340,261 @@ export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
   return {
     sabbathLabel: sabbathShort,
     rawRow: null,
-    items: [
-      { roleTitle: '안교', assignee: '인도:정미순 / 기도:서현미' },
-      { roleTitle: '설교', assignee: '특창:서한민 / 눈높이:윤선근' },
-      { roleTitle: '시무', assignee: '시무봉사:유상필 / 시무집사:이양순,황명순' },
-      { roleTitle: '식사당번', assignee: '구은정,정미순' },
-      { roleTitle: '설거지당번', assignee: '강희철,윤선근' }
-    ]
+    items: []
   };
 }
 
 export { openWeeklyDutyAdminModal };
+```[cite: 4]
+
+---
+
+### 2. `HomeHubModule.js` (전체 코드)
+
+```javascript
+import { ROLE_LEVEL } from '../core/config.js';
+import { callApi } from '../core/api.js';
+import {
+  escapeHtmlAttr,
+  escapeHtmlText,
+  parseNoticeDateRange,
+  isNoticeActiveToday,
+  getNoticesPreviewList,
+  refreshSiteContentsNotices,
+  openNoticesModal
+} from './HubNoticesModule.js';
+import {
+  DASAN_CALENDAR_ID,
+  DASAN_CALENDAR_EMBED_URL,
+  DASAN_CALENDAR_PUBLIC_URL,
+  DEFAULT_SLIDES,
+  getDasanCalendarEmbedUrl,
+  getDasanCalendarOpenUrl,
+  getDasanCalendarEventsList,
+  getUpcomingSortedCalendarEvents,
+  refreshDasanCalendarEvents,
+  openDasanCalendarModal,
+  openScheduleLeadersModal,
+  getWeeklySabbathDutyList,
+  openWeeklyDutyAdminModal
+} from './HubCalendarModule.js';
+import {
+  smoothVerticalSlider,
+  getUpcomingWorshipSlots,
+  updateCountdown,
+  bindVerticalSwipe
+} from './HubSliderModule.js';
+
+export {
+  DASAN_CALENDAR_ID,
+  DASAN_CALENDAR_EMBED_URL,
+  DASAN_CALENDAR_PUBLIC_URL,
+  DEFAULT_SLIDES,
+  smoothVerticalSlider,
+  getUpcomingWorshipSlots,
+  updateCountdown,
+  bindVerticalSwipe,
+  parseNoticeDateRange,
+  isNoticeActiveToday,
+  getNoticesPreviewList,
+  refreshSiteContentsNotices,
+  getDasanCalendarEmbedUrl,
+  getDasanCalendarOpenUrl,
+  getDasanCalendarEventsList,
+  getUpcomingSortedCalendarEvents,
+  refreshDasanCalendarEvents,
+  openDasanCalendarModal,
+  openNoticesModal,
+  getWeeklySabbathDutyList,
+  openScheduleLeadersModal,
+  openWeeklyDutyAdminModal
+};
+
+export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
+  state.hubCache = state.hubCache || {};
+  await Promise.allSettled([
+    refreshSiteContentsNotices(state),
+    refreshDasanCalendarEvents(state, 30)
+  ]);
+
+  if (state.currentIdToken) {
+    try {
+      const dutyRes = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
+      if (dutyRes?.ok && Array.isArray(dutyRes.rows)) {
+        state.hubCache.weeklyDutyRows = dutyRes.rows;
+      }
+    } catch (e) {}
+  }
+
+  renderMyTab?.();
+  if (showToast) showToast('📅 다산교회캘린더 및 공지·담당표를 갱신했습니다.');
+}
+
+function renderHubThreeItemsMarkup(state) {
+  const notices = getNoticesPreviewList(state?.hubCache, 5);
+  const calendarEvents = getUpcomingSortedCalendarEvents(state?.hubCache).slice(0, 4);
+  const embedUrl = getDasanCalendarEmbedUrl(state?.hubCache, 'MONTH');
+  const dutyData = getWeeklySabbathDutyList(state?.hubCache);
+  const canManageDuty = (ROLE_LEVEL[state?.currentRole] || 1) >= 3;
+
+  window.__dscHubExpandedNoticeId = window.__dscHubExpandedNoticeId || '';
+  window.__dscHubCalendarViewMode = window.__dscHubCalendarViewMode || 'list';
+
+  return `
+    <div class="space-y-2">
+      <div class="bg-white dark:bg-slate-900 rounded-xl px-3 py-1.5 shadow-sm border border-gray-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <h2 class="font-bold text-xs sm:text-sm text-navy dark:text-white shrink-0">📌 교회 주요 안내</h2>
+          <span class="text-[10px] text-gray-500 dark:text-slate-400 truncate">즐겨찾기메뉴 재클릭 시 복귀</span>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl p-2.5 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" onclick="focusHub3Section('notice')" class="flex items-center gap-1.5 text-left min-w-0">
+            <span class="text-sm">📢</span>
+            <span class="font-bold text-xs sm:text-sm text-navy dark:text-gold truncate">공지사항</span>
+            <span class="text-[10px] text-gray-500 dark:text-slate-400 truncate">제목 클릭 시 본문 보기</span>
+          </button>
+          <button type="button" onclick="focusHub3Section('notice')" class="text-[11px] font-bold text-navy dark:text-gold shrink-0">
+            전체보기 →
+          </button>
+        </div>
+
+        <div class="space-y-1">
+          ${notices.length ? notices.map(n => {
+            const isOpen = window.__dscHubExpandedNoticeId === n.id;
+            const bodyText = escapeHtmlText(n.body);
+
+            if (isOpen) {
+              return `
+                <div class="p-2.5 rounded-lg bg-skyBg/80 dark:bg-slate-800 border border-navy/30 dark:border-gold/40 space-y-1.5 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <button type="button" onclick="toggleHubNoticeDetail('${escapeHtmlAttr(n.id)}')" class="font-bold text-navy dark:text-gold text-left">
+                      ${escapeHtmlAttr(n.title)}
+                    </button>
+                    <button type="button" onclick="closeHubNoticeDetail()"
+                      class="px-2 py-0.5 rounded bg-navy dark:bg-gold text-white dark:text-navyDark text-[10px] font-bold shrink-0">
+                      닫기
+                    </button>
+                  </div>
+                  <div class="text-[11px] leading-snug text-gray-700 dark:text-slate-200">${bodyText}</div>
+                  ${n.linkUrl ? `
+                    <div>
+                      <a href="${escapeHtmlAttr(n.linkUrl)}" target="_blank" rel="noopener noreferrer"
+                        class="text-[11px] font-bold text-navy dark:text-gold underline">
+                        링크 열기 →
+                      </a>
+                    </div>` : ''}
+                </div>`;
+            }
+
+            return `
+              <button type="button" onclick="toggleHubNoticeDetail('${escapeHtmlAttr(n.id)}')"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-left transition">
+                <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(n.title)}</span>
+                <span class="text-[10px] text-gray-400 shrink-0">${escapeHtmlAttr(n.meta)}</span>
+              </button>`;
+          }).join('')
+          : `<div class="px-2.5 py-2 rounded-lg bg-skyBg/40 dark:bg-slate-800/50 text-[11px] text-gray-500 dark:text-slate-400 text-center">
+              현재 노출 중인 공지사항이 없습니다.
+            </div>`}
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl p-2.5 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" onclick="openDasanCalendarModal()" class="flex items-center gap-1.5 text-left min-w-0">
+            <span class="text-sm">🗓️</span>
+            <span class="font-bold text-xs sm:text-sm text-navy dark:text-gold truncate">다산교회캘린더</span>
+            <span class="text-[10px] text-gray-500 dark:text-slate-400 truncate">항목 클릭 시 비고 보기</span>
+          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="toggleDasanCalendarViewMode()"
+              class="text-[11px] font-bold text-navy dark:text-gold">
+              ${window.__dscHubCalendarViewMode === 'embed' ? '목록보기' : '달력보기'}
+            </button>
+            <button type="button" onclick="refreshScheduleInMyTab()" class="text-[11px] font-bold text-navy dark:text-gold">
+              ↻ 새로고침
+            </button>
+          </div>
+        </div>
+
+        ${window.__dscHubCalendarViewMode === 'embed' ? `
+          <div class="rounded-lg overflow-hidden border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+            <iframe src="${escapeHtmlAttr(embedUrl)}" title="다산교회캘린더"
+              class="w-full h-56 border-0 block" loading="lazy"></iframe>
+          </div>` : `
+          <div class="space-y-1">
+            ${calendarEvents.length ? calendarEvents.map(ev => `
+              <button type="button" onclick="openScheduleLeaders(${ev.index})"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-skyBg/60 hover:bg-skyBg dark:bg-slate-800 dark:hover:bg-slate-700/80 border border-gray-200/70 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-left transition">
+                <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
+                <span class="text-[10px] font-mono font-semibold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
+              </button>`).join('')
+            : `<div class="px-2.5 py-2 rounded-lg bg-skyBg/40 dark:bg-slate-800/50 text-[11px] text-gray-500 dark:text-slate-400 text-center">
+                표시할 캘린더 일정이 없습니다.
+              </div>`}
+          </div>`}
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl p-2.5 shadow-sm border border-gray-200/80 dark:border-slate-800 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-sm">📋</span>
+            <span class="font-bold text-xs sm:text-sm text-navy dark:text-gold truncate">금주봉사담당자 : ${escapeHtmlAttr(dutyData.sabbathLabel)}</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            ${canManageDuty ? `
+              <button type="button" onclick="openWeeklyDutyAdmin()"
+                class="px-2 py-0.5 rounded bg-navy dark:bg-gold text-white dark:text-navyDark text-[10px] font-bold">
+                + 등록/관리
+              </button>` : ''}
+            <button type="button" onclick="focusHub3Section('duty')" class="text-[11px] font-bold text-navy dark:text-gold">
+              담당표 →
+            </button>
+          </div>
+        </div>
+        <div class="space-y-1 text-xs">
+          ${dutyData.items.map(item => `
+            <div class="px-2.5 py-1 rounded-lg bg-skyBg/60 dark:bg-slate-800 border border-gray-200/70 dark:border-slate-700 flex items-center gap-2">
+              <span class="font-bold text-navy dark:text-gold shrink-0 text-[11px]">${escapeHtmlAttr(item.roleTitle)}</span>
+              <span class="text-gray-700 dark:text-slate-200 truncate text-[11px]">${escapeHtmlAttr(item.assignee)}</span>
+            </div>`).join('')}
+        </div>
+      </div>
+    </div>`;
+}
+
+export function renderHubThreeItemsView(el, state) {
+  if (!el) return;
+  el.innerHTML = renderHubThreeItemsMarkup(state);
+
+  const cache = state?.hubCache;
+  const hasNoticeRows = Boolean(
+    cache && (
+      Array.isArray(cache.siteContents) ||
+      Array.isArray(cache.Site_Contents) ||
+      Array.isArray(cache.siteNotices) ||
+      Array.isArray(cache.notices) ||
+      Array.isArray(cache.announcements)
+    )
+  );
+  const hasCalendarEvents = Boolean(cache && Array.isArray(cache.events));
+
+  if (!hasNoticeRows) {
+    refreshSiteContentsNotices(state).then(updated => {
+      if (updated && el.isConnected) {
+        el.innerHTML = renderHubThreeItemsMarkup(state);
+      }
+    });
+  }
+
+  if (!hasCalendarEvents) {
+    refreshDasanCalendarEvents(state, 30).then(updated => {
+      if (updated && el.isConnected) {
+        el.innerHTML = renderHubThreeItemsMarkup(state);
+      }
+    });
+  }
+}
