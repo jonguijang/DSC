@@ -7,29 +7,6 @@ export const DASAN_CALENDAR_ID = 'c_f495d64ea418bd98b7751aeb4e8748ae2c2da0f47dd3
 export const DASAN_CALENDAR_EMBED_URL = 'https://calendar.google.com/calendar/embed?src=c_f495d64ea418bd98b7751aeb4e8748ae2c2da0f47dd3b630866f1043024426fe%40group.calendar.google.com&ctz=Asia%2FSeoul';
 export const DASAN_CALENDAR_PUBLIC_URL = 'https://calendar.google.com/calendar/u/0/r';
 
-const CALENDAR_CACHE_STORAGE_KEY = 'dsc_public_calendar_events_v1';
-
-function readCachedCalendarEvents_() {
-  try {
-    const raw = localStorage.getItem(CALENDAR_CACHE_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed?.events) ? parsed.events : [];
-  } catch (e) {
-    return [];
-  }
-}
-
-function writeCachedCalendarEvents_(events) {
-  try {
-    if (!Array.isArray(events)) return;
-    localStorage.setItem(CALENDAR_CACHE_STORAGE_KEY, JSON.stringify({
-      savedAt: Date.now(),
-      events
-    }));
-  } catch (e) {}
-}
-
 function makeSlideSvg(title, sub, c1, c2) {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 600'>
     <defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='${c1}'/><stop offset='100%' stop-color='${c2}'/></linearGradient></defs>
@@ -57,58 +34,6 @@ function splitEventTitleAndNote(rawTitle = '') {
     cleanTitle: match[1].trim() || txt,
     titleNote: match[2].trim()
   };
-}
-
-function parseCalendarEventDate_(rawVal, isEnd = false) {
-  if (!rawVal) return null;
-  if (rawVal instanceof Date) {
-    return isNaN(rawVal.getTime()) ? null : rawVal;
-  }
-  const txt = String(rawVal).trim();
-  if (!txt) return null;
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(txt)) {
-    const [y, m, d] = txt.split('-').map(Number);
-    const dt = isEnd
-      ? new Date(y, m - 1, d, 23, 59, 59, 999)
-      : new Date(y, m - 1, d, 0, 0, 0, 0);
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  const dt = new Date(txt);
-  return isNaN(dt.getTime()) ? null : dt;
-}
-
-export async function refreshDasanCalendarEvents(state, days = 30) {
-  const safeState = state || {};
-  safeState.hubCache = safeState.hubCache || {};
-
-  try {
-    const hubRes = await callApi('getPublicHubData', {});
-    const pubEvents = Array.isArray(hubRes?.events)
-      ? hubRes.events
-      : (Array.isArray(hubRes?.calendarEvents) ? hubRes.calendarEvents : null);
-    if (hubRes && hubRes.ok !== false && Array.isArray(pubEvents)) {
-      safeState.hubCache.events = pubEvents;
-      writeCachedCalendarEvents_(pubEvents);
-      return true;
-    }
-  } catch (e) {}
-
-  try {
-    const payload = { days, calendarId: DASAN_CALENDAR_ID };
-    if (safeState.currentIdToken) {
-      payload.idToken = safeState.currentIdToken;
-    }
-    const res = await callApi('getCalendarEvents', payload);
-    if (res && res.ok !== false && Array.isArray(res.events)) {
-      safeState.hubCache.events = res.events;
-      writeCachedCalendarEvents_(res.events);
-      return true;
-    }
-  } catch (e) {}
-
-  return false;
 }
 
 export function getDasanCalendarEmbedUrl(hubCache, viewMode = 'MONTH') {
@@ -145,16 +70,45 @@ export function getDasanCalendarOpenUrl(hubCache) {
 }
 
 export function getDasanCalendarEventsList(hubCache) {
-  const rawEvents = Array.isArray(hubCache?.events)
+  const rawEvents = Array.isArray(hubCache?.events) && hubCache.events.length
     ? hubCache.events
-    : readCachedCalendarEvents_();
+    : [
+        {
+          title: '화요예배 (이금복/박순자/담임목사)',
+          start: '2026-12-01T19:30:00+09:00',
+          end: '2026-12-01T20:30:00+09:00',
+          location: '다산교회 본당',
+          description: ''
+        },
+        {
+          title: '금요예배 (신승빈/장재인/새달기도회)',
+          start: '2026-12-04T19:30:00+09:00',
+          end: '2026-12-04T20:30:00+09:00',
+          location: '다산교회 본당',
+          description: ''
+        },
+        {
+          title: '안식일예배 (유상필/정기원/담임목사)',
+          start: '2026-12-05T11:00:00+09:00',
+          end: '2026-12-05T12:00:00+09:00',
+          location: '다산교회 본당',
+          description: ''
+        },
+        {
+          title: '27년도 예산안 조율',
+          start: '2026-12-05T13:30:00+09:00',
+          end: '2026-12-05T15:00:00+09:00',
+          location: '3층어린이방',
+          description: '담당: 예산위원회\n참석자:담임목사,재무,서기,수석장로,남여수석집사(6명)'
+        }
+      ];
 
   return rawEvents.map((ev, idx) => {
     const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
     const parsed = splitEventTitleAndNote(rawTitle);
+    const startDt = ev.start ? new Date(ev.start) : null;
+    const endDt = ev.end ? new Date(ev.end) : null;
     const isAllDay = Boolean(ev.allDay) || (typeof ev.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.start.trim()));
-    const startDt = parseCalendarEventDate_(ev.start, false);
-    const endDt = parseCalendarEventDate_(ev.end, isAllDay);
 
     let dateBadge = ev.scheduleMeta || '';
     let timeText = '';
@@ -179,8 +133,6 @@ export function getDasanCalendarEventsList(hubCache) {
     }
 
     const noteText = String(ev.description || '').trim();
-    const startMs = startDt && !isNaN(startDt.getTime()) ? startDt.getTime() : null;
-    const endMs = endDt && !isNaN(endDt.getTime()) ? endDt.getTime() : null;
 
     return {
       index: idx,
@@ -191,38 +143,9 @@ export function getDasanCalendarEventsList(hubCache) {
       dateBadge: dateBadge || '일정',
       timeText,
       location: ev.location || '다산교회',
-      description: noteText,
-      startMs,
-      endMs
+      description: noteText
     };
   });
-}
-
-export function getUpcomingSortedCalendarEvents(hubCache, refDate = new Date()) {
-  const events = getDasanCalendarEventsList(hubCache);
-  const todayStartMs = new Date(
-    refDate.getFullYear(),
-    refDate.getMonth(),
-    refDate.getDate(),
-    0,
-    0,
-    0,
-    0
-  ).getTime();
-
-  return events
-    .filter(ev => {
-      const compareMs = typeof ev.endMs === 'number'
-        ? ev.endMs
-        : (typeof ev.startMs === 'number' ? ev.startMs : null);
-      return typeof compareMs !== 'number' || compareMs >= todayStartMs;
-    })
-    .sort((a, b) => {
-      const aTime = typeof a.startMs === 'number' ? a.startMs : Number.MAX_SAFE_INTEGER;
-      const bTime = typeof b.startMs === 'number' ? b.startMs : Number.MAX_SAFE_INTEGER;
-      if (aTime !== bTime) return aTime - bTime;
-      return a.index - b.index;
-    });
 }
 
 export async function openDasanCalendarModal(state, initialEventIndex = null) {
@@ -230,33 +153,57 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
-  await refreshDasanCalendarEvents(state, 30);
+  if (state.currentIdToken) {
+    try {
+      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
+      if (res && res.ok && Array.isArray(res.events)) {
+        state.hubCache = state.hubCache || {};
+        state.hubCache.events = res.events;
+      }
+    } catch (e) {}
+  }
 
   const now = new Date();
   const curYear = now.getFullYear();
   const curMonth = now.getMonth();
   const monthLabel = `${curYear}년 ${curMonth + 1}월`;
 
-  const allEvents = getDasanCalendarEventsList(state.hubCache);
-  const displayEvents = getUpcomingSortedCalendarEvents(state.hubCache, now);
+  const events = getDasanCalendarEventsList(state.hubCache);
+  const currentMonthEvents = events.filter(ev => {
+    const rawEv = Array.isArray(state.hubCache?.events) && state.hubCache.events[ev.index]
+      ? state.hubCache.events[ev.index]
+      : null;
+    if (rawEv && rawEv.start) {
+      const dt = new Date(rawEv.start);
+      if (!isNaN(dt.getTime())) {
+        return dt.getFullYear() === curYear && dt.getMonth() === curMonth;
+      }
+    }
+    const mMatch = String(ev.dateBadge || '').match(/^(\d{1,2})\/(\d{1,2})/);
+    if (mMatch) {
+      return Number(mMatch[1]) === curMonth + 1;
+    }
+    return true;
+  });
+  const displayEvents = currentMonthEvents.length ? currentMonthEvents : events;
 
   const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
   const openUrl = getDasanCalendarOpenUrl(state.hubCache);
 
   document.getElementById('modal-icon').textContent = '🗓️';
   document.getElementById('modal-title').textContent = '다산교회 통합 캘린더';
-  document.getElementById('modal-subtitle').textContent = `${monthLabel} 다가오는 일정 · 항목 클릭 시 비고 보기`;
+  document.getElementById('modal-subtitle').textContent = `${monthLabel} 당월 스케줄 · 일정 클릭 시 비고 보기`;
 
-  const selectedEv = typeof initialEventIndex === 'number' && allEvents[initialEventIndex]
-    ? allEvents[initialEventIndex]
+  const selectedEv = typeof initialEventIndex === 'number' && events[initialEventIndex]
+    ? events[initialEventIndex]
     : null;
 
   body.innerHTML = `
     <div class="space-y-2.5 text-xs">
       <div class="p-2.5 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(monthLabel)} 스케줄</div>
-          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">오늘 이후 예정 일정 ${displayEvents.length}건</div>
+          <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(monthLabel)} 당월 스케줄</div>
+          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">당월 등록 일정 ${displayEvents.length}건</div>
         </div>
         <a href="${escapeHtmlAttr(openUrl)}" target="_blank" rel="noopener noreferrer"
           class="px-2.5 py-1.5 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
@@ -275,15 +222,14 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
       </div>
 
       <div class="space-y-1">
-        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">다가오는 일정 목록 (클릭 시 비고 보기)</div>
+        <div class="font-bold text-[11px] text-gray-500 dark:text-slate-400 px-0.5">${escapeHtmlAttr(monthLabel)} 당월 일정 목록 (클릭 시 비고 보기)</div>
         <div class="divide-y divide-gray-100 dark:divide-slate-800 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-40 overflow-y-auto">
-          ${displayEvents.length ? displayEvents.map(ev => `
+          ${displayEvents.map(ev => `
             <button type="button" onclick="openScheduleLeaders(${ev.index})"
               class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-skyBg/70 dark:hover:bg-slate-800 transition">
               <span class="font-bold text-navy dark:text-white truncate flex-1">${escapeHtmlAttr(ev.displayTitle)}</span>
               <span class="text-[10px] font-mono font-bold text-amber-700 dark:text-gold shrink-0">${escapeHtmlAttr(ev.dateBadge)} ${escapeHtmlAttr(ev.timeText)}</span>
-            </button>`).join('')
-          : `<div class="px-3 py-3 text-center text-[11px] text-gray-500 dark:text-slate-400">표시할 캘린더 일정이 없습니다.</div>`}
+            </button>`).join('')}
         </div>
       </div>
     </div>`;
@@ -296,7 +242,15 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
-  await refreshDasanCalendarEvents(state, 30);
+  if (state.currentIdToken) {
+    try {
+      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
+      if (res && res.ok && Array.isArray(res.events)) {
+        state.hubCache = state.hubCache || {};
+        state.hubCache.events = res.events;
+      }
+    } catch (e) {}
+  }
 
   const events = getDasanCalendarEventsList(state.hubCache);
   const ev = events[eventIndex] || events[0] || {};
@@ -306,7 +260,7 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
   document.getElementById('modal-subtitle').textContent = `${ev.dateBadge || ''} ${ev.timeText || ''}`.trim();
 
   body.innerHTML = `
-    <div class="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(ev.description || '등록된 비고가 없습니다.')}</div>`;
+    <div class="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs leading-relaxed text-gray-800 dark:text-slate-100 whitespace-pre-line">${escapeHtmlAttr(ev.description)}</div>`;
   modal.classList.remove('hidden');
 }
 
@@ -340,7 +294,13 @@ export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
   return {
     sabbathLabel: sabbathShort,
     rawRow: null,
-    items: []
+    items: [
+      { roleTitle: '안교', assignee: '인도:정미순 / 기도:서현미' },
+      { roleTitle: '설교', assignee: '특창:서한민 / 눈높이:윤선근' },
+      { roleTitle: '시무', assignee: '시무봉사:유상필 / 시무집사:이양순,황명순' },
+      { roleTitle: '식사당번', assignee: '구은정,정미순' },
+      { roleTitle: '설거지당번', assignee: '강희철,윤선근' }
+    ]
   };
 }
 
