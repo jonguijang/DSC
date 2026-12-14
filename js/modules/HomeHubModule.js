@@ -17,6 +17,7 @@ import {
   getDasanCalendarEmbedUrl,
   getDasanCalendarOpenUrl,
   getDasanCalendarEventsList,
+  getUpcomingSortedCalendarEvents,
   openDasanCalendarModal,
   openScheduleLeadersModal,
   getWeeklySabbathDutyList,
@@ -45,6 +46,7 @@ export {
   getDasanCalendarEmbedUrl,
   getDasanCalendarOpenUrl,
   getDasanCalendarEventsList,
+  getUpcomingSortedCalendarEvents,
   openDasanCalendarModal,
   openNoticesModal,
   getWeeklySabbathDutyList,
@@ -77,7 +79,7 @@ export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
 
 function renderHubThreeItemsMarkup(state) {
   const notices = getNoticesPreviewList(state?.hubCache, 5);
-  const calendarEvents = getDasanCalendarEventsList(state?.hubCache).slice(0, 4);
+  const calendarEvents = getUpcomingSortedCalendarEvents(state?.hubCache).slice(0, 4);
   const embedUrl = getDasanCalendarEmbedUrl(state?.hubCache, 'MONTH');
   const dutyData = getWeeklySabbathDutyList(state?.hubCache);
   const canManageDuty = (ROLE_LEVEL[state?.currentRole] || 1) >= 3;

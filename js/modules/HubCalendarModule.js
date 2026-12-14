@@ -36,6 +36,26 @@ function splitEventTitleAndNote(rawTitle = '') {
   };
 }
 
+function parseCalendarEventDate_(rawVal, isEnd = false) {
+  if (!rawVal) return null;
+  if (rawVal instanceof Date) {
+    return isNaN(rawVal.getTime()) ? null : rawVal;
+  }
+  const txt = String(rawVal).trim();
+  if (!txt) return null;
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(txt)) {
+    const [y, m, d] = txt.split('-').map(Number);
+    const dt = isEnd
+      ? new Date(y, m - 1, d, 23, 59, 59, 999)
+      : new Date(y, m - 1, d, 0, 0, 0, 0);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const dt = new Date(txt);
+  return isNaN(dt.getTime()) ? null : dt;
+}
+
 export function getDasanCalendarEmbedUrl(hubCache, viewMode = 'MONTH') {
   const mode = String(viewMode || 'MONTH').toUpperCase();
   const raw = String(hubCache?.churchCalendarEmbedUrl || hubCache?.churchCalendarUrl || '').trim();
@@ -106,9 +126,9 @@ export function getDasanCalendarEventsList(hubCache) {
   return rawEvents.map((ev, idx) => {
     const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
     const parsed = splitEventTitleAndNote(rawTitle);
-    const startDt = ev.start ? new Date(ev.start) : null;
-    const endDt = ev.end ? new Date(ev.end) : null;
     const isAllDay = Boolean(ev.allDay) || (typeof ev.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.start.trim()));
+    const startDt = parseCalendarEventDate_(ev.start, false);
+    const endDt = parseCalendarEventDate_(ev.end, isAllDay);
 
     let dateBadge = ev.scheduleMeta || '';
     let timeText = '';
@@ -133,6 +153,8 @@ export function getDasanCalendarEventsList(hubCache) {
     }
 
     const noteText = String(ev.description || '').trim();
+    const startMs = startDt && !isNaN(startDt.getTime()) ? startDt.getTime() : null;
+    const endMs = endDt && !isNaN(endDt.getTime()) ? endDt.getTime() : null;
 
     return {
       index: idx,
@@ -143,9 +165,59 @@ export function getDasanCalendarEventsList(hubCache) {
       dateBadge: dateBadge || '일정',
       timeText,
       location: ev.location || '다산교회',
-      description: noteText
+      description: noteText,
+      startMs,
+      endMs
     };
   });
+}
+
+export function getUpcomingSortedCalendarEvents(hubCache, refDate = new Date()) {
+  const events = getDasanCalendarEventsList(hubCache);
+  const todayStartMs = new Date(
+    refDate.getFullYear(),
+    refDate.getMonth(),
+    refDate.getDate(),
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+
+  const upcoming = [];
+  const past = [];
+
+  events.forEach(ev => {
+    const compareMs = typeof ev.endMs === 'number'
+      ? ev.endMs
+      : (typeof ev.startMs === 'number' ? ev.startMs : null);
+
+    if (typeof compareMs === 'number') {
+      if (compareMs >= todayStartMs) {
+        upcoming.push(ev);
+      } else {
+        past.push(ev);
+      }
+    } else {
+      upcoming.push(ev);
+    }
+  });
+
+  upcoming.sort((a, b) => {
+    const aTime = typeof a.startMs === 'number' ? a.startMs : Number.MAX_SAFE_INTEGER;
+    const bTime = typeof b.startMs === 'number' ? b.startMs : Number.MAX_SAFE_INTEGER;
+    if (aTime !== bTime) return aTime - bTime;
+    return a.index - b.index;
+  });
+
+  past.sort((a, b) => {
+    const aTime = typeof a.startMs === 'number' ? a.startMs : 0;
+    const bTime = typeof b.startMs === 'number' ? b.startMs : 0;
+    if (bTime !== aTime) return bTime - aTime;
+    return a.index - b.index;
+  });
+
+  return [...upcoming, ...past];
 }
 
 export async function openDasanCalendarModal(state, initialEventIndex = null) {
@@ -168,14 +240,15 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   const curMonth = now.getMonth();
   const monthLabel = `${curYear}년 ${curMonth + 1}월`;
 
-  const events = getDasanCalendarEventsList(state.hubCache);
-  const currentMonthEvents = events.filter(ev => {
+  const allEvents = getDasanCalendarEventsList(state.hubCache);
+  const sortedEvents = getUpcomingSortedCalendarEvents(state.hubCache, now);
+  const currentMonthEvents = sortedEvents.filter(ev => {
     const rawEv = Array.isArray(state.hubCache?.events) && state.hubCache.events[ev.index]
       ? state.hubCache.events[ev.index]
       : null;
     if (rawEv && rawEv.start) {
-      const dt = new Date(rawEv.start);
-      if (!isNaN(dt.getTime())) {
+      const dt = parseCalendarEventDate_(rawEv.start, false);
+      if (dt && !isNaN(dt.getTime())) {
         return dt.getFullYear() === curYear && dt.getMonth() === curMonth;
       }
     }
@@ -185,7 +258,7 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
     }
     return true;
   });
-  const displayEvents = currentMonthEvents.length ? currentMonthEvents : events;
+  const displayEvents = currentMonthEvents.length ? currentMonthEvents : sortedEvents;
 
   const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
   const openUrl = getDasanCalendarOpenUrl(state.hubCache);
@@ -194,8 +267,8 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   document.getElementById('modal-title').textContent = '다산교회 통합 캘린더';
   document.getElementById('modal-subtitle').textContent = `${monthLabel} 당월 스케줄 · 일정 클릭 시 비고 보기`;
 
-  const selectedEv = typeof initialEventIndex === 'number' && events[initialEventIndex]
-    ? events[initialEventIndex]
+  const selectedEv = typeof initialEventIndex === 'number' && allEvents[initialEventIndex]
+    ? allEvents[initialEventIndex]
     : null;
 
   body.innerHTML = `
@@ -203,7 +276,7 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
       <div class="p-2.5 rounded-xl bg-skyBg dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
         <div class="min-w-0">
           <div class="font-bold text-sm text-navy dark:text-gold truncate">${escapeHtmlAttr(monthLabel)} 당월 스케줄</div>
-          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">당월 등록 일정 ${displayEvents.length}건</div>
+          <div class="text-[11px] text-gray-500 dark:text-slate-400 truncate mt-0.5">당월 등록 일정 ${displayEvents.length}건 · 다가오는 일정 우선</div>
         </div>
         <a href="${escapeHtmlAttr(openUrl)}" target="_blank" rel="noopener noreferrer"
           class="px-2.5 py-1.5 rounded-lg bg-navy dark:bg-gold text-white dark:text-navyDark text-[11px] font-bold shrink-0">
