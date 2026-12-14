@@ -7,6 +7,9 @@ export const DASAN_CALENDAR_ID = 'c_f495d64ea418bd98b7751aeb4e8748ae2c2da0f47dd3
 export const DASAN_CALENDAR_EMBED_URL = 'https://calendar.google.com/calendar/embed?src=c_f495d64ea418bd98b7751aeb4e8748ae2c2da0f47dd3b630866f1043024426fe%40group.calendar.google.com&ctz=Asia%2FSeoul';
 export const DASAN_CALENDAR_PUBLIC_URL = 'https://calendar.google.com/calendar/u/0/r';
 
+const CALENDAR_CACHE_KEY = 'dsc_hub_calendar_events_v1';
+const CALENDAR_CACHE_TTL_MS = 10 * 60 * 1000; // 10분 캐시
+
 function makeSlideSvg(title, sub, c1, c2) {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 600'>
     <defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='${c1}'/><stop offset='100%' stop-color='${c2}'/></linearGradient></defs>
@@ -23,6 +26,68 @@ export const DEFAULT_SLIDES = [
   { thumb: makeSlideSvg('화요 · 금요 저녁예배', '말씀과 중보기도로 세워가는 공동체', '#1d3557', '#1a252f'), title: '화요 · 금요 저녁예배', sub: '매주 화·금 저녁 19:30 · 함께 기도해요' },
   { thumb: makeSlideSvg('함께 섬기는 다산교회', '소그룹 · 패스파인더 · 어드벤처러', '#263849', '#141d26'), title: '다산교회 활동앨범', sub: '천천히 이어지는 상하 슬라이드' }
 ];
+
+export function readCachedCalendarEvents() {
+  try {
+    const raw = localStorage.getItem(CALENDAR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.events)) return null;
+    if (Date.now() - (parsed.savedAt || 0) > CALENDAR_CACHE_TTL_MS) return null;
+    return parsed.events;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeCachedCalendarEvents_(events) {
+  try {
+    localStorage.setItem(CALENDAR_CACHE_KEY, JSON.stringify({
+      savedAt: Date.now(),
+      events: Array.isArray(events) ? events : []
+    }));
+  } catch (e) {}
+}
+
+export function clearDasanCalendarCache(state) {
+  try {
+    localStorage.removeItem(CALENDAR_CACHE_KEY);
+  } catch (e) {}
+  if (state?.hubCache) {
+    delete state.hubCache.events;
+  }
+}
+
+export async function refreshDasanCalendarEvents(state, { days = 31, force = false } = {}) {
+  state = state || {};
+  state.hubCache = state.hubCache || {};
+
+  if (!force) {
+    if (Array.isArray(state.hubCache.events) && state.hubCache.events.length) {
+      return state.hubCache.events;
+    }
+    const cached = readCachedCalendarEvents();
+    if (cached && cached.length) {
+      state.hubCache.events = cached;
+      return cached;
+    }
+  } else {
+    try {
+      localStorage.removeItem(CALENDAR_CACHE_KEY);
+    } catch (e) {}
+  }
+
+  try {
+    const res = await callApi('getCalendarEvents', { days, calendarId: DASAN_CALENDAR_ID });
+    if (res && res.ok && Array.isArray(res.events)) {
+      state.hubCache.events = res.events;
+      writeCachedCalendarEvents_(res.events);
+      return res.events;
+    }
+  } catch (e) {}
+
+  return Array.isArray(state.hubCache.events) ? state.hubCache.events : [];
+}
 
 function splitEventTitleAndNote(rawTitle = '') {
   const txt = String(rawTitle || '').trim();
@@ -54,7 +119,7 @@ export function getDasanCalendarEmbedUrl(hubCache, viewMode = 'MONTH') {
     const u = new URL(baseUrl);
     u.searchParams.set('mode', mode);
     if (!u.searchParams.get('ctz')) {
-      u.searchParams.set('ctz', 'Asia/Seoul');
+      u.searchParams.set('ctz', 'Asia%2FSeoul');
     }
     return u.toString();
   } catch (e) {
@@ -70,38 +135,41 @@ export function getDasanCalendarOpenUrl(hubCache) {
 }
 
 export function getDasanCalendarEventsList(hubCache) {
+  const cachedFallback = readCachedCalendarEvents();
   const rawEvents = Array.isArray(hubCache?.events) && hubCache.events.length
     ? hubCache.events
-    : [
-        {
-          title: '화요예배 (이금복/박순자/담임목사)',
-          start: '2026-12-01T19:30:00+09:00',
-          end: '2026-12-01T20:30:00+09:00',
-          location: '다산교회 본당',
-          description: ''
-        },
-        {
-          title: '금요예배 (신승빈/장재인/새달기도회)',
-          start: '2026-12-04T19:30:00+09:00',
-          end: '2026-12-04T20:30:00+09:00',
-          location: '다산교회 본당',
-          description: ''
-        },
-        {
-          title: '안식일예배 (유상필/정기원/담임목사)',
-          start: '2026-12-05T11:00:00+09:00',
-          end: '2026-12-05T12:00:00+09:00',
-          location: '다산교회 본당',
-          description: ''
-        },
-        {
-          title: '27년도 예산안 조율',
-          start: '2026-12-05T13:30:00+09:00',
-          end: '2026-12-05T15:00:00+09:00',
-          location: '3층어린이방',
-          description: '담당: 예산위원회\n참석자:담임목사,재무,서기,수석장로,남여수석집사(6명)'
-        }
-      ];
+    : (Array.isArray(cachedFallback) && cachedFallback.length
+      ? cachedFallback
+      : [
+          {
+            title: '화요예배 (이금복/박순자/담임목사)',
+            start: '2026-12-01T19:30:00+09:00',
+            end: '2026-12-01T20:30:00+09:00',
+            location: '다산교회 본당',
+            description: ''
+          },
+          {
+            title: '금요예배 (신승빈/장재인/새달기도회)',
+            start: '2026-12-04T19:30:00+09:00',
+            end: '2026-12-04T20:30:00+09:00',
+            location: '다산교회 본당',
+            description: ''
+          },
+          {
+            title: '안식일예배 (유상필/정기원/담임목사)',
+            start: '2026-12-05T11:00:00+09:00',
+            end: '2026-12-05T12:00:00+09:00',
+            location: '다산교회 본당',
+            description: ''
+          },
+          {
+            title: '27년도 예산안 조율',
+            start: '2026-12-05T13:30:00+09:00',
+            end: '2026-12-05T15:00:00+09:00',
+            location: '3층어린이방',
+            description: '담당: 예산위원회\n참석자:담임목사,재무,서기,수석장로,남여수석집사(6명)'
+          }
+        ]);
 
   return rawEvents.map((ev, idx) => {
     const rawTitle = String(ev.title || ev.summary || '다산교회 일정').trim();
@@ -153,24 +221,16 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
-  if (state.currentIdToken) {
-    try {
-      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
-      if (res && res.ok && Array.isArray(res.events)) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.events = res.events;
-      }
-    } catch (e) {}
-  }
+  await refreshDasanCalendarEvents(state, { days: 31, force: false });
 
   const now = new Date();
   const curYear = now.getFullYear();
   const curMonth = now.getMonth();
   const monthLabel = `${curYear}년 ${curMonth + 1}월`;
 
-  const events = getDasanCalendarEventsList(state.hubCache);
+  const events = getDasanCalendarEventsList(state?.hubCache);
   const currentMonthEvents = events.filter(ev => {
-    const rawEv = Array.isArray(state.hubCache?.events) && state.hubCache.events[ev.index]
+    const rawEv = Array.isArray(state?.hubCache?.events) && state.hubCache.events[ev.index]
       ? state.hubCache.events[ev.index]
       : null;
     if (rawEv && rawEv.start) {
@@ -187,8 +247,8 @@ export async function openDasanCalendarModal(state, initialEventIndex = null) {
   });
   const displayEvents = currentMonthEvents.length ? currentMonthEvents : events;
 
-  const embedUrl = getDasanCalendarEmbedUrl(state.hubCache, 'MONTH');
-  const openUrl = getDasanCalendarOpenUrl(state.hubCache);
+  const embedUrl = getDasanCalendarEmbedUrl(state?.hubCache, 'MONTH');
+  const openUrl = getDasanCalendarOpenUrl(state?.hubCache);
 
   document.getElementById('modal-icon').textContent = '🗓️';
   document.getElementById('modal-title').textContent = '다산교회 통합 캘린더';
@@ -242,17 +302,9 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
   const body = document.getElementById('modal-body');
   if (!modal || !body) return;
 
-  if (state.currentIdToken) {
-    try {
-      const res = await callApi('getCalendarEvents', { days: 30, calendarId: DASAN_CALENDAR_ID });
-      if (res && res.ok && Array.isArray(res.events)) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.events = res.events;
-      }
-    } catch (e) {}
-  }
+  await refreshDasanCalendarEvents(state, { days: 31, force: false });
 
-  const events = getDasanCalendarEventsList(state.hubCache);
+  const events = getDasanCalendarEventsList(state?.hubCache);
   const ev = events[eventIndex] || events[0] || {};
 
   document.getElementById('modal-icon').textContent = '📝';
