@@ -184,40 +184,19 @@ export function getUpcomingSortedCalendarEvents(hubCache, refDate = new Date()) 
     0
   ).getTime();
 
-  const upcoming = [];
-  const past = [];
-
-  events.forEach(ev => {
-    const compareMs = typeof ev.endMs === 'number'
-      ? ev.endMs
-      : (typeof ev.startMs === 'number' ? ev.startMs : null);
-
-    if (typeof compareMs === 'number') {
-      if (compareMs >= todayStartMs) {
-        upcoming.push(ev);
-      } else {
-        past.push(ev);
-      }
-    } else {
-      upcoming.push(ev);
-    }
-  });
-
-  upcoming.sort((a, b) => {
-    const aTime = typeof a.startMs === 'number' ? a.startMs : Number.MAX_SAFE_INTEGER;
-    const bTime = typeof b.startMs === 'number' ? b.startMs : Number.MAX_SAFE_INTEGER;
-    if (aTime !== bTime) return aTime - bTime;
-    return a.index - b.index;
-  });
-
-  past.sort((a, b) => {
-    const aTime = typeof a.startMs === 'number' ? a.startMs : 0;
-    const bTime = typeof b.startMs === 'number' ? b.startMs : 0;
-    if (bTime !== aTime) return bTime - aTime;
-    return a.index - b.index;
-  });
-
-  return [...upcoming, ...past];
+  return events
+    .filter(ev => {
+      const compareMs = typeof ev.endMs === 'number'
+        ? ev.endMs
+        : (typeof ev.startMs === 'number' ? ev.startMs : null);
+      return typeof compareMs !== 'number' || compareMs >= todayStartMs;
+    })
+    .sort((a, b) => {
+      const aTime = typeof a.startMs === 'number' ? a.startMs : Number.MAX_SAFE_INTEGER;
+      const bTime = typeof b.startMs === 'number' ? b.startMs : Number.MAX_SAFE_INTEGER;
+      if (aTime !== bTime) return aTime - bTime;
+      return a.index - b.index;
+    });
 }
 
 export async function openDasanCalendarModal(state, initialEventIndex = null) {
