@@ -34,10 +34,15 @@ function normalizeVoucherExecUrl(rawUrl) {
   const candidate = String(rawUrl || fallback).trim() || fallback;
   try {
     const parsed = new URL(candidate);
-    parsed.pathname = parsed.pathname.replace(/\/macros\/u\/\d+\/s\//i, '/macros/s/');
+    parsed.pathname = parsed.pathname
+      .replace(/\/macros\/u\/\d+\/s\//i, '/macros/s/')
+      .replace(/\/macros\/u\/\d+\//i, '/macros/');
+    parsed.searchParams.delete('authuser');
     return parsed.toString();
   } catch (e) {
-    return candidate.replace(/\/macros\/u\/\d+\/s\//i, '/macros/s/');
+    return candidate
+      .replace(/\/macros\/u\/\d+\/s\//i, '/macros/s/')
+      .replace(/\/macros\/u\/\d+\//i, '/macros/');
   }
 }
 
@@ -530,9 +535,13 @@ export class EApprovalVoucherModule {
 
   getApplyPageUrl() {
     const cleanBase = normalizeVoucherExecUrl(VOUCHER_WEBAPP_URL);
-    const url = new URL(cleanBase);
-    url.search = '';
-    return url.toString();
+    try {
+      const url = new URL(cleanBase);
+      url.search = '';
+      return url.toString();
+    } catch (e) {
+      return cleanBase;
+    }
   }
 
   async issueApprovalToken(item, step) {
@@ -542,23 +551,6 @@ export class EApprovalVoucherModule {
 
     const existingToken = String(item?.approvalToken || item?.token || '').trim();
     if (existingToken) return existingToken;
-
-    // 포털 전용 토큰 발급 API가 있는 경우 연결
-    // try {
-    //   const res = await fetch('/api/e-approval/voucher/token', {
-    //     method: 'POST',
-    //     credentials: 'include',
-    //     headers: { 'Content-Type': 'application/json' },
-    //     body: JSON.stringify({ docId: docNo, step, actorEmail: userEmail })
-    //   });
-    //   if (res.ok) {
-    //     const data = await res.json();
-    //     if (data?.token) {
-    //       item.approvalToken = String(data.token).trim();
-    //       return item.approvalToken;
-    //     }
-    //   }
-    // } catch (e) {}
 
     return '';
   }
@@ -829,7 +821,7 @@ export class EApprovalVoucherModule {
 
         <div class="flex flex-row items-start gap-2.5 sm:gap-3">
           <nav aria-label="결재함 네비게이션" class="w-28 sm:w-44 shrink-0 space-y-2 sticky top-0">
-            <a href="${escapeHtml(applyUrl)}" target="_blank" rel="noopener noreferrer"
+            <a id="ev-apply-link" href="${escapeHtml(applyUrl)}" target="_blank" rel="noopener noreferrer"
               class="block w-full p-2.5 sm:p-3 rounded-xl border border-amber-500/80 dark:border-gold bg-amber-500 hover:bg-amber-600 dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark text-left transition shadow-sm">
               <div class="flex items-center justify-between gap-1">
                 <span class="font-extrabold text-xs">신청</span>
@@ -1022,6 +1014,25 @@ export class EApprovalVoucherModule {
     const moduleRoot = root.querySelector('#evoucher-module-root');
     if (!moduleRoot || moduleRoot.dataset.bound === '1') return;
     moduleRoot.dataset.bound = '1';
+
+    const applyLink = moduleRoot.querySelector('#ev-apply-link');
+    if (applyLink) {
+      applyLink.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const rawHref = applyLink.getAttribute('href') || this.getApplyPageUrl();
+        const targetHref = normalizeVoucherExecUrl(rawHref);
+        if (!targetHref) return;
+
+        const popupWin = window.open(targetHref, '_blank', 'noopener,noreferrer');
+        if (popupWin) {
+          this.watchApprovalPopup(popupWin, root);
+        } else {
+          window.location.assign(targetHref);
+        }
+      });
+    }
 
     const reloadBtn = moduleRoot.querySelector('#ev-reload-btn');
     if (reloadBtn) {
