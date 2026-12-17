@@ -5,6 +5,10 @@ import { state, getViewMode } from '../core/state.js';
 const VOUCHER_WEBAPP_URL =
   'https://script.google.com/macros/s/AKfycbzj1IsZgQrvbtET2bPos8NoBWJL77Zu5gkib-niYrKa0zKOV1Dx3_51pCorx9ipn01xQw/exec';
 
+// 새 지불결의서 신청 화면 전용 도메인 웹앱 URL (Quick 바로가기 동일 주소)
+const VOUCHER_APPLY_URL =
+  'https://script.google.com/a/macros/dsc.or.kr/s/AKfycbzj1IsZgQrvbtET2bPos8NoBWJL77Zu5gkib-niYrKa0zKOV1Dx3_51pCorx9ipn01xQw/exec';
+
 const FINANCE_ADMIN_EMAILS = ['finance@dsc.or.kr', 'mng@dsc.or.kr'];
 
 const MAILBOX_CONFIGS = [
@@ -29,8 +33,8 @@ function formatKrw(amount) {
   return n.toLocaleString('ko-KR') + '원';
 }
 
-function normalizeVoucherExecUrl(rawUrl) {
-  const fallback = String(VOUCHER_WEBAPP_URL || '').trim();
+function normalizeVoucherExecUrl(rawUrl, fallbackUrl = VOUCHER_WEBAPP_URL) {
+  const fallback = String(fallbackUrl || VOUCHER_WEBAPP_URL).trim();
   const candidate = String(rawUrl || fallback).trim() || fallback;
   try {
     const parsed = new URL(candidate);
@@ -534,7 +538,7 @@ export class EApprovalVoucherModule {
   }
 
   getApplyPageUrl() {
-    return VOUCHER_WEBAPP_URL;
+    return VOUCHER_APPLY_URL;
   }
 
   async issueApprovalToken(item, step) {
