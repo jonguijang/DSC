@@ -975,6 +975,7 @@ export class EApprovalVoucherModule {
       approvalLink.addEventListener('click', async e => {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
 
         const targetDocNo = approvalLink.dataset.docNo || this.selectedDocNo;
         const item = this.findItemByDocNo(targetDocNo);
@@ -987,11 +988,12 @@ export class EApprovalVoucherModule {
         }
         if (!targetHref) return;
 
-        const popupWin = window.open(targetHref, '_blank', 'noopener,noreferrer');
+        const popupWin = window.open(targetHref, '_blank', 'noopener');
         if (popupWin) {
+          try {
+            popupWin.opener = null;
+          } catch (err) {}
           this.watchApprovalPopup(popupWin, moduleRoot.parentElement);
-        } else {
-          window.location.assign(targetHref);
         }
       });
     }
