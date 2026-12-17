@@ -174,6 +174,7 @@ export class EApprovalVoucherModule {
     const statusRaw = String(item.statusRaw || '1차결재대기').trim();
     const stageType = String(item.stageType || 'PENDING').toUpperCase();
     const currentStep = item.currentStep ? Number(item.currentStep) : this.extractStepFromStatus(statusRaw);
+    const approvalToken = String(item.approvalToken || item.token || '').trim();
     const approvalUrl = String(
       item.approvalUrl ||
       (stageType === 'PENDING' && currentStep
@@ -195,6 +196,7 @@ export class EApprovalVoucherModule {
       '결재진행상태': statusRaw,
       stageType,
       currentStep,
+      approvalToken,
       approvalUrl,
       pdfUrl,
       remarks,
@@ -515,40 +517,71 @@ export class EApprovalVoucherModule {
 
   getApplyPageUrl() {
     const url = new URL(VOUCHER_WEBAPP_URL);
-    url.searchParams.set('authuser', '1');
     return url.toString();
   }
 
-  getApprovalPageUrl(item) {
+  async issueApprovalToken(item, step) {
+    const docNo = String(item?.Doc_No || '').trim();
+    const userEmail = this.resolveUserEmail();
+    if (!docNo) return '';
+
+    const existingToken = String(item?.approvalToken || item?.token || '').trim();
+    if (existingToken) return existingToken;
+
+    // 포털 전용 토큰 발급 API가 있는 경우 연결
+    // try {
+    //   const res = await fetch('/api/e-approval/voucher/token', {
+    //     method: 'POST',
+    //     credentials: 'include',
+    //     headers: { 'Content-Type': 'application/json' },
+    //     body: JSON.stringify({ docId: docNo, step, actorEmail: userEmail })
+    //   });
+    //   if (res.ok) {
+    //     const data = await res.json();
+    //     if (data?.token) {
+    //       item.approvalToken = String(data.token).trim();
+    //       return item.approvalToken;
+    //     }
+    //   }
+    // } catch (e) {}
+
+    return '';
+  }
+
+  getApprovalPageUrl(item, approvalToken = '') {
     if (!item || this.isCompletedStatus(item)) return '';
 
     const docNo = String(item.Doc_No || '').trim();
     const step = Number(item.currentStep) || this.extractStepFromStatus(item['결재진행상태']) || 1;
+    const token = String(approvalToken || item.approvalToken || item.token || '').trim();
 
+    let urlObj = null;
     if (item.approvalUrl) {
       try {
-        const parsedUrl = new URL(item.approvalUrl);
-        if (!parsedUrl.searchParams.get('docId') && docNo) {
-          parsedUrl.searchParams.set('docId', docNo);
-        }
-        if (!parsedUrl.searchParams.get('step')) {
-          parsedUrl.searchParams.set('step', String(step));
-        }
-        if (!parsedUrl.searchParams.get('authuser')) {
-          parsedUrl.searchParams.set('authuser', '1');
-        }
-        return parsedUrl.toString();
+        urlObj = new URL(item.approvalUrl);
       } catch (e) {
-        // URL 파싱 실패 시 기본 조합으로 폴백
+        urlObj = null;
       }
     }
 
-    if (!docNo) return '';
-    const url = new URL(VOUCHER_WEBAPP_URL);
-    url.searchParams.set('docId', docNo);
-    url.searchParams.set('step', String(step));
-    url.searchParams.set('authuser', '1');
-    return url.toString();
+    if (!urlObj) {
+      if (!docNo) return '';
+      urlObj = new URL(VOUCHER_WEBAPP_URL);
+    }
+
+    if (docNo && !urlObj.searchParams.get('docId')) {
+      urlObj.searchParams.set('docId', docNo);
+    }
+    if (!urlObj.searchParams.get('step')) {
+      urlObj.searchParams.set('step', String(step));
+    }
+    urlObj.searchParams.delete('authuser');
+
+    if (token) {
+      urlObj.searchParams.set('token', token);
+    }
+
+    return urlObj.toString();
   }
 
   findItemByDocNo(docNo) {
@@ -694,7 +727,7 @@ export class EApprovalVoucherModule {
                     닫기
                   </button>
                   ${approvalUrl
-                    ? `<a id="ev-approval-link" href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
+                    ? `<a id="ev-approval-link" data-doc-no="${escapeHtml(item.Doc_No)}" href="${escapeHtml(approvalUrl)}" target="_blank" rel="noopener noreferrer"
                          class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-navy hover:bg-navyDark dark:bg-gold dark:hover:bg-yellow-500 text-white dark:text-navyDark font-extrabold text-xs transition shadow-sm">
                          결재이동하기 ↗
                        </a>`
@@ -935,12 +968,26 @@ export class EApprovalVoucherModule {
     }
 
     if (approvalLink) {
-      approvalLink.addEventListener('click', () => {
-        const href = approvalLink.getAttribute('href');
-        if (!href) return;
-        const popupWin = window.open(href, '_blank', 'noopener,noreferrer');
+      approvalLink.addEventListener('click', async e => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const targetDocNo = approvalLink.dataset.docNo || this.selectedDocNo;
+        const item = this.findItemByDocNo(targetDocNo);
+        const step = Number(item?.currentStep) || this.extractStepFromStatus(item?.['결재진행상태']) || 1;
+
+        let targetHref = approvalLink.getAttribute('href') || '';
+        if (item) {
+          const token = await this.issueApprovalToken(item, step);
+          targetHref = this.getApprovalPageUrl(item, token) || targetHref;
+        }
+        if (!targetHref) return;
+
+        const popupWin = window.open(targetHref, '_blank', 'noopener,noreferrer');
         if (popupWin) {
           this.watchApprovalPopup(popupWin, moduleRoot.parentElement);
+        } else {
+          window.location.assign(targetHref);
         }
       });
     }
