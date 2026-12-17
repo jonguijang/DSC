@@ -29,8 +29,20 @@ function formatKrw(amount) {
   return n.toLocaleString('ko-KR') + '원';
 }
 
+function normalizeVoucherExecUrl(rawUrl) {
+  const fallback = String(VOUCHER_WEBAPP_URL || '').trim();
+  const candidate = String(rawUrl || fallback).trim() || fallback;
+  try {
+    const parsed = new URL(candidate);
+    parsed.pathname = parsed.pathname.replace(/\/macros\/u\/\d+\/s\//i, '/macros/s/');
+    return parsed.toString();
+  } catch (e) {
+    return candidate.replace(/\/macros\/u\/\d+\/s\//i, '/macros/s/');
+  }
+}
+
 function buildMailboxApiUrl(params = {}) {
-  const url = new URL(VOUCHER_WEBAPP_URL);
+  const url = new URL(normalizeVoucherExecUrl(VOUCHER_WEBAPP_URL));
   if (params.action) url.searchParams.set('action', String(params.action).trim());
   if (params.userEmail) url.searchParams.set('userEmail', String(params.userEmail).trim().toLowerCase());
   if (params.docId) url.searchParams.set('docId', String(params.docId).trim());
@@ -165,6 +177,7 @@ export class EApprovalVoucherModule {
   }
 
   normalizeStatusItem(item = {}, idx = 0) {
+    const cleanBaseUrl = normalizeVoucherExecUrl(VOUCHER_WEBAPP_URL);
     const docNo = String(item.docId || item.Doc_No || `PAY-${idx + 1}`).trim();
     const draftDate = String(item.requestDate || '-').trim();
     const applicant = String(item.applicant || '-').trim();
@@ -178,7 +191,7 @@ export class EApprovalVoucherModule {
     const approvalUrl = String(
       item.approvalUrl ||
       (stageType === 'PENDING' && currentStep
-        ? `${VOUCHER_WEBAPP_URL}?docId=${encodeURIComponent(docNo)}&step=${currentStep}`
+        ? `${cleanBaseUrl}?docId=${encodeURIComponent(docNo)}&step=${currentStep}`
         : '')
     ).trim();
     const pdfUrl = String(item.pdfUrl || '').trim();
@@ -516,7 +529,9 @@ export class EApprovalVoucherModule {
   }
 
   getApplyPageUrl() {
-    const url = new URL(VOUCHER_WEBAPP_URL);
+    const cleanBase = normalizeVoucherExecUrl(VOUCHER_WEBAPP_URL);
+    const url = new URL(cleanBase);
+    url.search = '';
     return url.toString();
   }
 
@@ -558,7 +573,7 @@ export class EApprovalVoucherModule {
     let urlObj = null;
     if (item.approvalUrl) {
       try {
-        urlObj = new URL(item.approvalUrl);
+        urlObj = new URL(normalizeVoucherExecUrl(item.approvalUrl));
       } catch (e) {
         urlObj = null;
       }
@@ -566,7 +581,7 @@ export class EApprovalVoucherModule {
 
     if (!urlObj) {
       if (!docNo) return '';
-      urlObj = new URL(VOUCHER_WEBAPP_URL);
+      urlObj = new URL(normalizeVoucherExecUrl(VOUCHER_WEBAPP_URL));
     }
 
     if (docNo && !urlObj.searchParams.get('docId')) {
