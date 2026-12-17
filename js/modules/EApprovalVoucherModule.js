@@ -534,14 +534,7 @@ export class EApprovalVoucherModule {
   }
 
   getApplyPageUrl() {
-    const cleanBase = normalizeVoucherExecUrl(VOUCHER_WEBAPP_URL);
-    try {
-      const url = new URL(cleanBase);
-      url.search = '';
-      return url.toString();
-    } catch (e) {
-      return cleanBase;
-    }
+    return VOUCHER_WEBAPP_URL;
   }
 
   async issueApprovalToken(item, step) {
@@ -1021,10 +1014,7 @@ export class EApprovalVoucherModule {
         e.preventDefault();
         e.stopPropagation();
 
-        const rawHref = applyLink.getAttribute('href') || this.getApplyPageUrl();
-        const targetHref = normalizeVoucherExecUrl(rawHref);
-        if (!targetHref) return;
-
+        const targetHref = this.getApplyPageUrl();
         const popupWin = window.open(targetHref, '_blank', 'noopener,noreferrer');
         if (popupWin) {
           this.watchApprovalPopup(popupWin, root);
