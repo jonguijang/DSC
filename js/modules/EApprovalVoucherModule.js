@@ -1017,13 +1017,17 @@ export class EApprovalVoucherModule {
       applyLink.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
 
         const targetHref = this.getApplyPageUrl();
-        const popupWin = window.open(targetHref, '_blank', 'noopener,noreferrer');
+        if (!targetHref) return;
+
+        const popupWin = window.open(targetHref, '_blank', 'noopener');
         if (popupWin) {
+          try {
+            popupWin.opener = null;
+          } catch (err) {}
           this.watchApprovalPopup(popupWin, root);
-        } else {
-          window.location.assign(targetHref);
         }
       });
     }
