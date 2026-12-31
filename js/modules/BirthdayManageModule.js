@@ -142,6 +142,7 @@ async function fetchBirthdayData() {
     }
   }
 
+  /*  샘플데이터 주석처리
   if (!items.length) {
     const todayMd = getTodayMd();
     items = [
@@ -150,6 +151,7 @@ async function fetchBirthdayData() {
       { id: 'BD-3', userId: 'm3', member: '이소망', groupName: '소망반', calendarType: 'SOLAR', isLeapMonth: false, birthMd: '01-09', solarMd: '01-09', notifyOptIn: true }
     ];
   }
+*/
 
   window._birthdayState.users = users;
   window._birthdayState.items = sortByAnnualDate(items);
