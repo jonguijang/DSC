@@ -467,8 +467,19 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
   return `
     <div id="absentee-care-root" class="space-y-2">
       <div class="p-2 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-1.5">
+        <div class="flex items-center gap-1.5 flex-nowrap text-[11px] min-w-0">
+          <span class="font-semibold text-gray-600 dark:text-slate-300 shrink-0 whitespace-nowrap">기간</span>
+          <input id="abs-care-from-date" type="date" value="${escapeHtml(fromDate)}"
+            onchange="queryAbsenteeCareList()"
+            class="h-[28px] flex-1 min-w-0 px-1.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[10px] sm:text-[11px]" />
+          <span class="text-gray-400 shrink-0">~</span>
+          <input id="abs-care-to-date" type="date" value="${escapeHtml(toDate)}"
+            onchange="queryAbsenteeCareList()"
+            class="h-[28px] flex-1 min-w-0 px-1.5 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[10px] sm:text-[11px]" />
+        </div>
+
         <div class="flex flex-wrap items-center justify-between gap-1.5">
-          <div class="flex flex-wrap items-center gap-1">
+          <div class="flex flex-wrap items-center gap-1 min-w-0 flex-1">
             ${groupSelectHtml}
             <select id="abs-care-status-filter" onchange="queryAbsenteeCareList()"
               class="h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-semibold">
@@ -480,9 +491,9 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
             <input id="abs-care-week-filter" type="text" value="${escapeHtml(weekFilter)}"
               placeholder="주차·일자 (예: 4기13주차)"
               onkeydown="if(event.key==='Enter'){event.preventDefault();queryAbsenteeCareList();}"
-              class="h-[28px] px-2 w-32 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
+              class="h-[28px] px-2 flex-1 min-w-[110px] rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1 shrink-0">
             <button type="button" onclick="queryAbsenteeCareList()"
               class="h-[28px] px-2.5 rounded-md bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-[11px] font-bold text-navy dark:text-white transition">
               조회
@@ -496,17 +507,6 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
               선택 저장
             </button>
           </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span class="font-semibold text-gray-600 dark:text-slate-300 shrink-0">기간 (From ~ To)</span>
-          <input id="abs-care-from-date" type="date" value="${escapeHtml(fromDate)}"
-            onchange="queryAbsenteeCareList()"
-            class="h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
-          <span class="text-gray-400">~</span>
-          <input id="abs-care-to-date" type="date" value="${escapeHtml(toDate)}"
-            onchange="queryAbsenteeCareList()"
-            class="h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
         </div>
       </div>
 
