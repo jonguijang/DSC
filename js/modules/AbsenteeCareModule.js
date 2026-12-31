@@ -25,6 +25,33 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function getDefaultDateRange() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const lastDay = new Date(y, now.getMonth() + 1, 0).getDate();
+  return {
+    fromDate: `${y}-${m}-01`,
+    toDate: `${y}-${m}-${String(lastDay).padStart(2, '0')}`
+  };
+}
+
+function formatShortMonthDay(ymd) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalizeDateYMD(ymd));
+  if (!match) return '';
+  return `${Number(match[2])}/${Number(match[3])}`;
+}
+
+function formatWeekWithDateLabel(weekLabel, ymd) {
+  const cleanWeek = String(weekLabel || '').trim();
+  const md = formatShortMonthDay(ymd);
+  if (cleanWeek && md) {
+    if (cleanWeek.includes('(')) return cleanWeek;
+    return `${cleanWeek}(${md})`;
+  }
+  return cleanWeek || (ymd ? formatSabbathShortLabel(ymd) : '-');
+}
+
 function normalizeGroupFilter(val) {
   const s = String(val || '').trim();
   if (!s || s === 'ALL' || s === '전체' || s === '전체반') return '';
@@ -56,6 +83,8 @@ window._absenteeCareState = window._absenteeCareState || {
   groupFilter: '',
   careStatusFilter: 'ALL',
   weekFilter: '',
+  fromDate: '',
+  toDate: '',
   rows: [],
   filteredRows: [],
   selectedIds: [],
@@ -68,7 +97,8 @@ function mapAbsenteeRows(rawRows = []) {
     .filter(r => r && typeof r === 'object')
     .map((r, idx) => {
       const ymd = normalizeDateYMD(r['예배일자'] || r['일자'] || r.date || '');
-      const weekLabel = String(r['기수주차'] || '').trim() || (ymd ? getQuarterAndWeekLabel(ymd) : '');
+      const rawWeekLabel = String(r['기수주차'] || '').trim() || (ymd ? getQuarterAndWeekLabel(ymd) : '');
+      const weekDateLabel = formatWeekWithDateLabel(rawWeekLabel, ymd);
       const groupName = String(r['소속반'] || r['소그룹반'] || r.groupName || '').trim() || '-';
       const member = sanitizeMemberName(r['성명'] || r['이름'] || r.member || '').trim() || '-';
       const userId = String(r['User_ID'] || r['userId'] || '').trim();
@@ -90,7 +120,8 @@ function mapAbsenteeRows(rawRows = []) {
         rowNumber: Number(r._rowNumber || r.rowNumber || 0) || null,
         dateStr: ymd,
         dateLabel: ymd ? formatSabbathShortLabel(ymd) : '-',
-        weekLabel,
+        weekLabel: rawWeekLabel,
+        weekDateLabel,
         groupName,
         userId,
         member,
@@ -104,25 +135,33 @@ function mapAbsenteeRows(rawRows = []) {
     });
 }
 
-function applyAbsenteeFilters(allRows, { groupFilter = '', careStatusFilter = 'ALL', weekFilter = '' } = {}) {
+function applyAbsenteeFilters(
+  allRows,
+  { groupFilter = '', careStatusFilter = 'ALL', weekFilter = '', fromDate = '', toDate = '' } = {}
+) {
   const cleanGroup = normalizeGroupFilter(groupFilter);
   const cleanStatus = String(careStatusFilter || 'ALL').trim();
   const cleanWeek = String(weekFilter || '').trim().toLowerCase();
+  const cleanFrom = normalizeDateYMD(fromDate);
+  const cleanTo = normalizeDateYMD(toDate);
 
   return (Array.isArray(allRows) ? allRows : []).filter(row => {
     if (cleanGroup && row.groupName !== cleanGroup) return false;
     if (cleanStatus && cleanStatus !== 'ALL' && row.careStatus !== cleanStatus) return false;
+    if (cleanFrom && row.dateStr && row.dateStr < cleanFrom) return false;
+    if (cleanTo && row.dateStr && row.dateStr > cleanTo) return false;
     if (cleanWeek) {
-      const hay = `${row.weekLabel} ${row.dateStr} ${row.dateLabel}`.toLowerCase();
+      const hay = `${row.weekLabel} ${row.weekDateLabel} ${row.dateStr} ${row.dateLabel}`.toLowerCase();
       if (!hay.includes(cleanWeek)) return false;
     }
     return true;
   });
 }
 
-async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter } = {}) {
+async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter, fromDate, toDate } = {}) {
   await loadSmallGroupList(true);
 
+  const defaults = getDefaultDateRange();
   const userLv = ROLE_LEVEL[state?.currentRole] || 1;
   const profileGroup = normalizeGroupFilter(state?.currentUserProfile?.groupName || state?.currentUserProfile?.소속반 || '');
   const defaultGroup = userLv >= 3 ? '' : profileGroup;
@@ -136,12 +175,18 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
   const nextWeekFilter = weekFilter !== undefined
     ? String(weekFilter || '')
     : (window._absenteeCareState.weekFilter || '');
+  const nextFromDate = fromDate !== undefined
+    ? normalizeDateYMD(fromDate)
+    : (window._absenteeCareState.fromDate || defaults.fromDate);
+  const nextToDate = toDate !== undefined
+    ? normalizeDateYMD(toDate)
+    : (window._absenteeCareState.toDate || defaults.toDate);
 
   const sampleRows = [
     {
       Absent_ID: 'ABS-179665100',
-      '예배일자': '2026-12-12',
-      '기수주차': '4기11주차',
+      '예배일자': '2026-12-26',
+      '기수주차': '4기13주차',
       '소속반': '은혜반',
       User_ID: 'jju',
       '성명': '장종의',
@@ -159,12 +204,16 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
     const filtered = applyAbsenteeFilters(mapped, {
       groupFilter: nextGroupFilter,
       careStatusFilter: nextStatusFilter,
-      weekFilter: nextWeekFilter
+      weekFilter: nextWeekFilter,
+      fromDate: nextFromDate,
+      toDate: nextToDate
     });
     const nextState = {
       groupFilter: nextGroupFilter,
       careStatusFilter: nextStatusFilter,
       weekFilter: nextWeekFilter,
+      fromDate: nextFromDate,
+      toDate: nextToDate,
       rawRows: window._absenteeCareState.rawRows?.length ? window._absenteeCareState.rawRows : sampleRows,
       rows: mapped,
       filteredRows: filtered,
@@ -192,13 +241,17 @@ async function fetchAbsenteeCareData({ groupFilter, careStatusFilter, weekFilter
   const filtered = applyAbsenteeFilters(mapped, {
     groupFilter: nextGroupFilter,
     careStatusFilter: nextStatusFilter,
-    weekFilter: nextWeekFilter
+    weekFilter: nextWeekFilter,
+    fromDate: nextFromDate,
+    toDate: nextToDate
   });
 
   const nextState = {
     groupFilter: nextGroupFilter,
     careStatusFilter: nextStatusFilter,
     weekFilter: nextWeekFilter,
+    fromDate: nextFromDate,
+    toDate: nextToDate,
     rawRows,
     rows: mapped,
     filteredRows: filtered,
@@ -328,7 +381,7 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
                 <span class="text-[10px] font-semibold text-navy dark:text-gold shrink-0">[${escapeHtml(r.groupName)}]</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <span class="text-[10px] text-gray-500 dark:text-slate-400">${escapeHtml(r.weekLabel || r.dateLabel)}</span>
+                <span class="text-[10px] text-gray-500 dark:text-slate-400">${escapeHtml(r.weekDateLabel || r.dateLabel)}</span>
                 <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${getCareBadgeClass(r.careStatus)}">
                   ${escapeHtml(r.careStatus)}
                 </span>
@@ -363,7 +416,7 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
             <th class="p-2 text-center font-bold w-12 border-r border-gray-300/70 dark:border-slate-700">NO</th>
             <th class="p-2 text-left font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">소그룹</th>
             <th class="p-2 text-left font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">성명</th>
-            <th class="p-2 text-center font-bold w-24 border-r border-gray-300/70 dark:border-slate-700">기수주차</th>
+            <th class="p-2 text-center font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">기수주차</th>
             <th class="p-2 text-left font-bold w-32 border-r border-gray-300/70 dark:border-slate-700">결석사유</th>
             <th class="p-2 text-center font-bold w-28 border-r border-gray-300/70 dark:border-slate-700">돌봄상태</th>
             <th class="p-2 text-left font-bold">연락 · 방문 · 메모</th>
@@ -376,7 +429,7 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
               <td class="p-1.5 text-center font-mono border-r border-gray-200/70 dark:border-slate-800">${idx + 1}</td>
               <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.groupName)}</td>
               <td class="p-1.5 font-semibold border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.member)}</td>
-              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.weekLabel || r.dateLabel)}</td>
+              <td class="p-1.5 text-center border-r border-gray-200/70 dark:border-slate-800 whitespace-nowrap">${escapeHtml(r.weekDateLabel || r.dateLabel)}</td>
               <td class="p-1.5 border-r border-gray-200/70 dark:border-slate-800">${escapeHtml(r.reason || '-')}</td>
               <td class="p-1 text-center border-r border-gray-200/70 dark:border-slate-800">${renderStatusSelect(r, idx, false)}</td>
               <td class="p-1.5">${renderAllChannelInputsHtml(r, idx, false)}</td>
@@ -389,9 +442,12 @@ export function renderAbsenteeCareListHtml(rows = [], isMobile = false) {
 }
 
 export function renderAbsenteeCareViewHtml(data, isMobile = false) {
+  const defaults = getDefaultDateRange();
   const groupFilter = normalizeGroupFilter(data?.groupFilter || '');
   const careStatusFilter = String(data?.careStatusFilter || 'ALL');
   const weekFilter = String(data?.weekFilter || '');
+  const fromDate = normalizeDateYMD(data?.fromDate || defaults.fromDate);
+  const toDate = normalizeDateYMD(data?.toDate || defaults.toDate);
   const filteredRows = Array.isArray(data?.filteredRows) ? data.filteredRows : [];
   const extraGroups = getSmallGroupListSync([]).map(g => g.name);
 
@@ -422,7 +478,7 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
               ).join('')}
             </select>
             <input id="abs-care-week-filter" type="text" value="${escapeHtml(weekFilter)}"
-              placeholder="주차·일자 (예: 4기11주차)"
+              placeholder="주차·일자 (예: 4기13주차)"
               onkeydown="if(event.key==='Enter'){event.preventDefault();queryAbsenteeCareList();}"
               class="h-[28px] px-2 w-32 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
           </div>
@@ -431,11 +487,26 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
               class="h-[28px] px-2.5 rounded-md bg-gray-200 hover:bg-gray-300 dark:bg-slate-700 dark:hover:bg-slate-600 border border-gray-300 dark:border-slate-600 text-[11px] font-bold text-navy dark:text-white transition">
               조회
             </button>
+            <button type="button" onclick="resetAbsenteeCareFilters()"
+              class="h-[28px] px-2 rounded-md bg-white hover:bg-gray-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-gray-300 dark:border-slate-600 text-[11px] font-semibold text-gray-600 dark:text-slate-300 transition">
+              초기화
+            </button>
             <button type="button" onclick="saveAbsenteeCareUpdates()"
               class="h-[28px] px-2.5 rounded-md bg-navy hover:opacity-90 dark:bg-gold text-white dark:text-navyDark border border-navy dark:border-gold text-[11px] font-bold transition">
               선택 저장
             </button>
           </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="font-semibold text-gray-600 dark:text-slate-300 shrink-0">기간 (From ~ To)</span>
+          <input id="abs-care-from-date" type="date" value="${escapeHtml(fromDate)}"
+            onchange="queryAbsenteeCareList()"
+            class="h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
+          <span class="text-gray-400">~</span>
+          <input id="abs-care-to-date" type="date" value="${escapeHtml(toDate)}"
+            onchange="queryAbsenteeCareList()"
+            class="h-[28px] px-2 rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px]" />
         </div>
       </div>
 
@@ -456,10 +527,29 @@ export function renderAbsenteeCareViewHtml(data, isMobile = false) {
   `;
 }
 
+export async function resetAbsenteeCareFilters() {
+  const defaults = getDefaultDateRange();
+  const groupEl = document.getElementById('abs-care-group-select');
+  const statusEl = document.getElementById('abs-care-status-filter');
+  const weekEl = document.getElementById('abs-care-week-filter');
+  const fromEl = document.getElementById('abs-care-from-date');
+  const toEl = document.getElementById('abs-care-to-date');
+
+  if (groupEl) groupEl.value = 'ALL';
+  if (statusEl) statusEl.value = 'ALL';
+  if (weekEl) weekEl.value = '';
+  if (fromEl) fromEl.value = defaults.fromDate;
+  if (toEl) toEl.value = defaults.toDate;
+
+  await queryAbsenteeCareList();
+}
+
 export async function queryAbsenteeCareList() {
   const groupVal = document.getElementById('abs-care-group-select')?.value ?? window._absenteeCareState.groupFilter ?? '';
   const statusVal = document.getElementById('abs-care-status-filter')?.value ?? window._absenteeCareState.careStatusFilter ?? 'ALL';
   const weekVal = document.getElementById('abs-care-week-filter')?.value ?? window._absenteeCareState.weekFilter ?? '';
+  const fromVal = document.getElementById('abs-care-from-date')?.value ?? window._absenteeCareState.fromDate ?? '';
+  const toVal = document.getElementById('abs-care-to-date')?.value ?? window._absenteeCareState.toDate ?? '';
 
   const container = document.getElementById('abs-care-list-container');
   if (container) {
@@ -469,7 +559,9 @@ export async function queryAbsenteeCareList() {
   const nextState = await fetchAbsenteeCareData({
     groupFilter: groupVal,
     careStatusFilter: statusVal,
-    weekFilter: weekVal
+    weekFilter: weekVal,
+    fromDate: fromVal,
+    toDate: toVal
   });
 
   const filtered = nextState.filteredRows || [];
@@ -691,6 +783,7 @@ export async function saveAbsenteeCareUpdates() {
 
 if (typeof window !== 'undefined') {
   window.queryAbsenteeCareList = queryAbsenteeCareList;
+  window.resetAbsenteeCareFilters = resetAbsenteeCareFilters;
   window.saveAbsenteeCareUpdates = saveAbsenteeCareUpdates;
   window.markAbsenteeRowChecked = markAbsenteeRowChecked;
   window.onAbsenteeFieldInputChange = onAbsenteeFieldInputChange;
