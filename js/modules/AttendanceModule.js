@@ -40,6 +40,20 @@ export function normalizeDateYMD(rawDate) {
   return str.slice(0, 10);
 }
 
+export function deduplicateDailyAttendance(records = []) {
+  const seen = new Set();
+  return (records || []).filter(r => {
+    const ymd = normalizeDateYMD(r.date);
+    const uid = String(r.userId || '').trim().toLowerCase();
+    const key = uid
+      ? `${ymd}|uid:${uid}`
+      : `${ymd}|name:${String(r.member || '').trim()}|grp:${String(r.groupNo || '').trim()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function formatAttendanceDateWithDay(rawDate) {
   const ymd = normalizeDateYMD(rawDate);
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
@@ -381,7 +395,7 @@ function renderCheckFormHtml() {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="font-bold text-navy dark:text-gold text-xs">✅ 화요·금요·안식일 모바일 출석체크</span>
         <span class="text-[11px] text-gray-500 dark:text-slate-400">
-          ${canProxyRegister ? '직원+ 권한: 사용자 출석 기록 및 대리 출석 지원' : '사용자 출석 기록 (소속반은 소그룹/사용자 기준 동기화)'}
+          ${canProxyRegister ? '직원+ 권한: 사용자 출석 기록 및 대리 출석 지원 (하루 1건)' : '사용자 출석 기록 (하루 1건 · 소속반 동기화)'}
         </span>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">

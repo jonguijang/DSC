@@ -3,6 +3,7 @@ import { state, getViewMode, getDefaultWorshipByDate } from '../core/state.js';
 import { callApi, resolveGroupByMemberName } from '../core/api.js';
 import {
   validateAttendanceDateAndService,
+  normalizeDateYMD,
   AttendanceCheckModule,
   AttendanceInquiryModule,
   AttendanceModule
@@ -70,6 +71,15 @@ const PROGRAM_MODULE_KEY_MAP = {
   PGM_E_VOUCHER: 'eVoucher',
   HUB_VOUCHER: 'eVoucher'
 };
+
+function buildDailyDedupKey(rawDate, rawUserId, rawName, rawGroup = '') {
+  const ymd = normalizeDateYMD(rawDate);
+  const userId = String(rawUserId || '').trim().toLowerCase();
+  if (userId) return `${ymd}|uid:${userId}`;
+  const name = String(rawName || '').trim();
+  const group = String(rawGroup || '').trim();
+  return `${ymd}|name:${name}|grp:${group}`;
+}
 
 function resolveModuleKeyForService(programId, title, sheet) {
   const cleanId = String(programId || '').trim();
@@ -297,7 +307,7 @@ export function openWorshipReserveForm() {
   const modal = document.getElementById('service-modal');
   document.getElementById('modal-icon').textContent = '🎟️';
   document.getElementById('modal-title').textContent = '예배참석 사전예약';
-  document.getElementById('modal-subtitle').textContent = '예약 후 출석 시 달란트 1.5배 적립';
+  document.getElementById('modal-subtitle').textContent = '예약 후 출석 시 달란트 1.5배 적립 · 하루 1건';
   document.getElementById('modal-body').innerHTML = `
     <form onsubmit="handleWorshipReserveSubmit(event)" class="space-y-3 text-xs">
       <div>
@@ -325,29 +335,61 @@ export function openWorshipReserveForm() {
 
 export async function handleWorshipReserveSubmit(e, showToast) {
   e.preventDefault();
-  const fd = Object.fromEntries(new FormData(e.target).entries());
+  const form = e.target;
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn?.disabled) return;
+
+  const fd = Object.fromEntries(new FormData(form).entries());
   const [dateStr, serviceName] = String(fd['예배선택'] || '').split('|');
+  const ymd = normalizeDateYMD(dateStr);
+
   if (!state.currentIdToken) {
-    showToast?.(`✅ [시연] ${serviceName}(${dateStr}) 예약 완료`);
+    showToast?.(`✅ [시연] ${serviceName}(${ymd}) 예약 완료`);
     closeServiceModal();
     return;
   }
-  const res = await callApi('insertRow', {
-    sheetName: 'Worship_Reservations',
-    record: {
-      '예배일자': dateStr,
-      '예배구분': serviceName,
-      '참석유형': fd['참석유형'],
-      '동반인원': Number(fd['동반인원'] || 0),
-      '달란트배율': 1.5,
-      '상태': '예약완료'
+
+  const actorId = state.currentUserProfile?.userId || '';
+  const actorName = state.currentUserProfile?.name || '성도';
+  const targetKey = buildDailyDedupKey(ymd, actorId, actorName);
+
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const existing = await callApi('querySheet', { sheetName: 'Worship_Reservations' });
+    const rows = Array.isArray(existing?.rows) ? existing.rows : [];
+    const hasDuplicate = rows.some(r => {
+      const rowKey = buildDailyDedupKey(
+        r['예배일자'] || r['일자'] || r['date'],
+        r['User_ID'] || r['userId'],
+        r['성명'] || r['이름']
+      );
+      return rowKey === targetKey;
+    });
+
+    if (hasDuplicate) {
+      alert(`${ymd}에 이미 등록된 예배참석예약이 있습니다. 하루에 1건만 예약할 수 있습니다.`);
+      return;
     }
-  });
-  if (res && res.ok) {
-    showToast?.('✅ 예배참석예약이 등록되었습니다.');
-    closeServiceModal();
-  } else {
-    alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
+
+    const res = await callApi('insertRow', {
+      sheetName: 'Worship_Reservations',
+      record: {
+        '예배일자': ymd,
+        '예배구분': serviceName,
+        '참석유형': fd['참석유형'],
+        '동반인원': Number(fd['동반인원'] || 0),
+        '달란트배율': 1.5,
+        '상태': '예약완료'
+      }
+    });
+    if (res && res.ok) {
+      showToast?.('✅ 예배참석예약이 등록되었습니다.');
+      closeServiceModal();
+    } else {
+      alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
 
@@ -635,33 +677,70 @@ export async function handleAttendanceSubmit(e) {
     alert('로그인 후 출석 저장이 가능합니다.');
     return;
   }
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  const serviceDate = fd['예배일자'];
+
+  const form = e.target;
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn?.disabled) return;
+
+  const fd = Object.fromEntries(new FormData(form).entries());
+  const serviceDate = normalizeDateYMD(fd['예배일자']);
   const serviceType = fd['예배구분(화/금/안)'] || getDefaultWorshipByDate(serviceDate);
   const check = validateAttendanceDateAndService(serviceDate, serviceType);
   if (!check.valid && check.hardBlock) {
     alert(check.message);
     return;
   }
+
   const actorName = state.currentUserProfile?.name || '성도';
-  const matched = await resolveGroupByMemberName(fd['대상성명'] || actorName, state.currentUserProfile?.userId || '');
-  const res = await callApi('insertRow', {
-    sheetName: 'Attendance_Log',
-    record: {
-      Record_ID: 'ATT-' + Date.now(),
-      '예배일자': serviceDate,
-      '예배구분(화/금/안)': serviceType,
-      User_ID: matched.userId,
-      '성명': fd['대상성명'] || actorName,
-      '소속반': matched.groupName,
-      '출석상태': fd['출석상태'] || '출석',
-      '입력자': actorName
+  const targetName = String(fd['대상성명'] || actorName).trim();
+  const explicitTargetId = String(fd['대상User_ID'] || '').trim();
+  const isProxy = Boolean(String(fd['대상성명'] || '').trim() || explicitTargetId);
+  const matched = await resolveGroupByMemberName(
+    targetName,
+    explicitTargetId || (isProxy ? '' : (state.currentUserProfile?.userId || ''))
+  );
+  const resolvedUserId = explicitTargetId || (isProxy ? matched.userId : (matched.userId || state.currentUserProfile?.userId || ''));
+  const targetKey = buildDailyDedupKey(serviceDate, resolvedUserId, targetName, matched.groupName);
+
+  if (submitBtn) submitBtn.disabled = true;
+  try {
+    const existingRes = await callApi('querySheet', { sheetName: 'Attendance_Log' });
+    const rows = Array.isArray(existingRes?.rows) ? existingRes.rows : [];
+    const hasDuplicate = rows.some(r => {
+      const rowKey = buildDailyDedupKey(
+        r['예배일자'] || r['일자'] || r['출석일'] || r['date'],
+        r['User_ID'] || r['userId'],
+        r['성명'] || r['이름'] || r['member'],
+        r['소속반'] || r['소그룹반'] || r['반'] || r['groupNo'] || ''
+      );
+      return rowKey === targetKey;
+    });
+
+    if (hasDuplicate) {
+      alert(`${serviceDate}에 이미 등록된 출석 기록이 있습니다. 하루에 1건만 등록됩니다.`);
+      return;
     }
-  });
-  if (res && res.ok) {
-    alert(`✅ 출석이 등록되었습니다.${res.bonusTalent ? ` (달란트 1.5배 ${res.bonusTalent}T 적립!)` : ''}`);
-    closeServiceModal();
-  } else {
-    alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
+
+    const res = await callApi('insertRow', {
+      sheetName: 'Attendance_Log',
+      record: {
+        Record_ID: 'ATT-' + Date.now(),
+        '예배일자': serviceDate,
+        '예배구분(화/금/안)': serviceType,
+        User_ID: resolvedUserId,
+        '성명': targetName,
+        '소속반': matched.groupName,
+        '출석상태': fd['출석상태'] || '출석',
+        '입력자': actorName
+      }
+    });
+    if (res && res.ok) {
+      alert(`✅ 출석이 등록되었습니다.${res.bonusTalent ? ` (달란트 1.5배 ${res.bonusTalent}T 적립!)` : ''}`);
+      closeServiceModal();
+    } else {
+      alert('오류: ' + ((res && res.error) || '권한 확인 필요'));
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 }
