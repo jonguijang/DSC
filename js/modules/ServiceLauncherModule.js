@@ -18,6 +18,7 @@ import { TalentModule } from './TalentModule.js';
 import { BgmAdminModule } from './BgmAdminModule.js';
 import { getUpcomingWorshipSlots } from './HomeHubModule.js';
 import { EApprovalVoucherModule } from './EApprovalVoucherModule.js';
+import { BirthdayManageModule } from './BirthdayManageModule.js';
 
 const PORTAL_PROGRAMS_CACHE_KEY = 'dsc_portal_programs_cache_v1';
 
@@ -53,6 +54,7 @@ const PROGRAM_ICON_MAP = {
   HUB_VOUCHER: '📑',
   PGM_BGM_ADMIN: '🎵',
   PGM_MEDIA_QT: '▶️',
+  PGM_BIRTHDAY_MANAGE: '🎂',
   PGM_CHURCH_INFO: '⛪'
 };
 
@@ -69,6 +71,7 @@ const PROGRAM_MODULE_KEY_MAP = {
   PGM_DARAKBANG: 'darakbang',
   PGM_BGM_ADMIN: 'bgmAdmin',
   PGM_E_VOUCHER: 'eVoucher',
+  PGM_BIRTHDAY_MANAGE: 'birthdayManage',
   HUB_VOUCHER: 'eVoucher'
 };
 
@@ -122,6 +125,7 @@ export const PORTAL_SERVICES = [
   { id: 'PGM_WOR_ATT', icon: '✅', title: '출석체크 등록 (화/금/안)', desc: '모바일 출석체크 및 대리 출석 등록', minRole: 2, active: true, moduleKey: 'attendanceCheck' },
   { id: 'PGM_ATTENDANCE_INQUIRY', icon: '📊', title: '출석현황조회 (소그룹반별)', desc: '소그룹반·예배구분·기간별 출석 현황 조회', minRole: 2, active: true, moduleKey: 'attendanceInquiry', sheet: 'Attendance_Log' },
   { id: 'PGM_TALENT_REQ', icon: '🪙', title: '달란트 관리', desc: '달란트 적립 신청 및 내역 조회', minRole: 2, active: true, moduleKey: 'talent', sheet: 'Talent_Ledger' },
+  { id: 'PGM_BIRTHDAY_MANAGE', icon: '🎂', title: '회원 생일자 관리', desc: '양력/음력 생일 등록·수정 및 오늘 기준 조회', minRole: 2, active: true, moduleKey: 'birthdayManage', sheet: 'Member_Birthdays' },
   { id: 'PGM_DARAKBANG', icon: '🔑', title: '다락방 ID·매뉴얼', desc: '신규발급·비번초기화 및 매뉴얼', minRole: 2, active: true, moduleKey: 'darakbang' }
 ];
 
@@ -147,7 +151,7 @@ function extractSheetNameFromRef(refText = '') {
     'Offerings_Log', 'Book_Requests', 'SmallGroup_Master', 'SmallGroup_Reports',
     'Prayer_Requests', 'Donation_Receipts', 'Payment_Vouchers', '결재문서', 'Site_Contents',
     'BGM_Tracks', 'Suggestions', 'Staff_Votes', 'Checklists_Log',
-    'Dept_Budgets', 'Minutes_Archive', 'Key_Projects', 'Contracts_Admin'
+    'Dept_Budgets', 'Minutes_Archive', 'Key_Projects', 'Contracts_Admin', 'Member_Birthdays'
   ];
   for (const s of knownSheets) {
     if (txt.includes(s)) return s;
@@ -511,19 +515,20 @@ export async function openServiceById(id) {
   }
 
   const modMap = {
-    weeklyDuty: WeeklyDutyModule,
-    darakbang: DarakbangModule,
-    offerings: OfferingsModule,
-    bookRequest: BookRequestModule,
-    smallGroupWeeklyAttendance: SmallGroupWeeklyAttendanceModule,
-    absenteeCare: AbsenteeCareModule,
-    attendanceCheck: AttendanceCheckModule,
-    attendanceInquiry: AttendanceInquiryModule,
-    attendance: AttendanceModule,
-    talent: TalentModule,
-    bgmAdmin: BgmAdminModule,
-    eVoucher: EApprovalVoucherModule
-  };
+  weeklyDuty: WeeklyDutyModule,
+  darakbang: DarakbangModule,
+  offerings: OfferingsModule,
+  bookRequest: BookRequestModule,
+  smallGroupWeeklyAttendance: SmallGroupWeeklyAttendanceModule,
+  absenteeCare: AbsenteeCareModule,
+  attendanceCheck: AttendanceCheckModule,
+  attendanceInquiry: AttendanceInquiryModule,
+  attendance: AttendanceModule,
+  talent: TalentModule,
+  bgmAdmin: BgmAdminModule,
+  eVoucher: EApprovalVoucherModule,
+  birthdayManage: BirthdayManageModule
+};
   const modal = document.getElementById('service-modal');
   const body = document.getElementById('modal-body');
   document.getElementById('modal-icon').textContent = srv.icon || '📌';
