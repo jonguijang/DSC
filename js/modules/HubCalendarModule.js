@@ -36,6 +36,53 @@ function splitEventTitleAndNote(rawTitle = '') {
   };
 }
 
+function parseDutyDateParts(input) {
+  if (!input) return null;
+  if (input instanceof Date && !Number.isNaN(input.getTime())) {
+    return { y: input.getFullYear(), m: input.getMonth() + 1, d: input.getDate() };
+  }
+  const str = String(input).trim();
+  const ymd = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (ymd) {
+    return { y: Number(ymd[1]), m: Number(ymd[2]), d: Number(ymd[3]) };
+  }
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) return null;
+  return { y: dt.getFullYear(), m: dt.getMonth() + 1, d: dt.getDate() };
+}
+
+function toDutyYmd(input) {
+  const p = parseDutyDateParts(input);
+  if (!p) return '';
+  return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+}
+
+function getDutySabbathDate(input = new Date()) {
+  const p = parseDutyDateParts(input);
+  if (!p) return null;
+  const d = new Date(p.y, p.m - 1, p.d);
+  d.setDate(d.getDate() + (6 - d.getDay())); // 일(0)~토/안식일(6) 기준 해당 주 안식일
+  return d;
+}
+
+function formatDutySabbathLabel(input = new Date()) {
+  const sat = getDutySabbathDate(input);
+  if (!sat) return '';
+  return `${sat.getFullYear()}년${sat.getMonth() + 1}월${sat.getDate()}일(안)`;
+}
+
+function toDutyYearWeek(input = new Date()) {
+  const sat = getDutySabbathDate(input);
+  if (!sat) return '';
+  const utc = new Date(Date.UTC(sat.getFullYear(), sat.getMonth(), sat.getDate()));
+  const day = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const isoYear = utc.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const weekNo = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+  return `${isoYear}${String(weekNo).padStart(2, '0')}주차`;
+}
+
 export function getDasanCalendarEmbedUrl(hubCache, viewMode = 'MONTH') {
   const mode = String(viewMode || 'MONTH').toUpperCase();
   const raw = String(hubCache?.churchCalendarEmbedUrl || hubCache?.churchCalendarUrl || '').trim();
@@ -265,41 +312,72 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
 }
 
 export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
-  const d = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
-  const diffToSat = 6 - d.getDay();
-  const thisSat = new Date(d);
-  thisSat.setDate(d.getDate() + diffToSat);
-  const sabbathShort = `${thisSat.getMonth() + 1}/${thisSat.getDate()}(안)`;
+  const targetWeek = toDutyYearWeek(refDate);
+  const targetSabbathYmd = toDutyYmd(getDutySabbathDate(refDate));
+  const fallbackLabel = formatDutySabbathLabel(refDate);
 
-  const rows = Array.isArray(hubCache?.weeklyDutyRows) ? hubCache.weeklyDutyRows : [];
-  const thisWeekRow = rows.find(r => String(r['주차구분'] || '').trim() === '이번주') || rows[0];
+  const rawRows = [
+    ...(Array.isArray(hubCache?.weeklyDutyRows) ? hubCache.weeklyDutyRows : []),
+    ...(Array.isArray(hubCache?.Weekly_Duties) ? hubCache.Weekly_Duties : [])
+  ];
+  const rows = [...rawRows].reverse();
 
-  if (thisWeekRow) {
-    const satDate = String(thisWeekRow['안식일날짜'] || '').trim();
-    const label = satDate ? `${satDate.slice(5)}(안)` : sabbathShort;
+  const matchedRow =
+    rows.find(r => String(r['주차구분'] || '').trim() === targetWeek) ||
+    rows.find(r => toDutyYmd(getDutySabbathDate(r['안식일날짜'])) === targetSabbathYmd) ||
+    rows.find(r => String(r['주차구분'] || '').trim() === '이번주') ||
+    null;
+
+  if (matchedRow) {
+    const rowDate = matchedRow['안식일날짜'] || refDate;
+    const sabbathLabel = formatDutySabbathLabel(rowDate) || fallbackLabel;
+
+    const sabbathSchool = [
+      matchedRow['안교인도'] ? `인도:${matchedRow['안교인도']}` : '',
+      matchedRow['안교기도'] ? `기도:${matchedRow['안교기도']}` : ''
+    ].filter(Boolean).join(' / ');
+
+    const serviceWorship = [
+      matchedRow['대예배사회'] ? `사회:${matchedRow['대예배사회']}` : '',
+      matchedRow['대표기도'] ? `기도:${matchedRow['대표기도']}` : ''
+    ].filter(Boolean).join(' / ');
+
+    const sermon = [
+      matchedRow['설교자'] ? `말씀:${matchedRow['설교자']}` : '',
+      matchedRow['설교특창'] ? `특창:${matchedRow['설교특창']}` : '',
+      matchedRow['눈높이설교'] ? `눈높이:${matchedRow['눈높이설교']}` : ''
+    ].filter(Boolean).join(' / ') || '미정';
+
+    const officers = [
+      matchedRow['시무장로'] ? `시무장로:${matchedRow['시무장로']}` : '',
+      matchedRow['시무집사'] ? `시무집사:${matchedRow['시무집사']}` : ''
+    ].filter(Boolean).join(' / ') || '미정';
+
     return {
-      sabbathLabel: label,
-      rawRow: thisWeekRow,
+      weekCode: String(matchedRow['주차구분'] || '').trim() || targetWeek,
+      sabbathLabel,
+      rawRow: matchedRow,
       items: [
-        { roleTitle: '안교', assignee: `사회:${thisWeekRow['대예배사회'] || '미정'} / 기도:${thisWeekRow['대표기도'] || '미정'}` },
-        { roleTitle: '설교', assignee: `말씀:${thisWeekRow['설교자'] || '미정'}` },
-        { roleTitle: '시무', assignee: `시무장로:${thisWeekRow['시무장로'] || '미정'} / 시무집사:${thisWeekRow['시무집사'] || '미정'}` },
-        { roleTitle: '식사당번', assignee: thisWeekRow['식사당번'] || '미정' },
-        { roleTitle: '설거지당번', assignee: thisWeekRow['설거지담당'] || '미정' },
-        { roleTitle: '주차당번', assignee: thisWeekRow['주차담당'] || '미정' }
+        { roleTitle: '안교', assignee: sabbathSchool || serviceWorship || '미정' },
+        { roleTitle: '설교', assignee: sermon },
+        { roleTitle: '시무', assignee: officers },
+        { roleTitle: '식사당번', assignee: matchedRow['식사당번'] || '미정' },
+        { roleTitle: '설거지당번', assignee: matchedRow['설거지담당'] || '미정' },
+        { roleTitle: '주차당번', assignee: matchedRow['주차담당'] || '미정' }
       ]
     };
   }
 
   return {
-    sabbathLabel: sabbathShort,
+    weekCode: targetWeek,
+    sabbathLabel: fallbackLabel,
     rawRow: null,
     items: [
-      { roleTitle: '안교', assignee: '인도:정미순 / 기도:서현미' },
-      { roleTitle: '설교', assignee: '특창:서한민 / 눈높이:윤선근' },
-      { roleTitle: '시무', assignee: '시무봉사:유상필 / 시무집사:이양순,황명순' },
-      { roleTitle: '식사당번', assignee: '구은정,정미순' },
-      { roleTitle: '설거지당번', assignee: '강희철,윤선근' }
+      { roleTitle: '안교', assignee: '시트 데이터 대기중' },
+      { roleTitle: '설교', assignee: '시트 데이터 대기중' },
+      { roleTitle: '시무', assignee: '시트 데이터 대기중' },
+      { roleTitle: '식사당번', assignee: '시트 데이터 대기중' },
+      { roleTitle: '설거지당번', assignee: '시트 데이터 대기중' }
     ]
   };
 }

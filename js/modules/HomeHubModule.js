@@ -52,6 +52,19 @@ export {
   openWeeklyDutyAdminModal
 };
 
+export async function refreshWeeklyDutiesCache(state) {
+  if (!state?.currentIdToken) return false;
+  try {
+    const res = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
+    if (res && res.ok && Array.isArray(res.rows)) {
+      state.hubCache = state.hubCache || {};
+      state.hubCache.weeklyDutyRows = res.rows;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 export async function refreshScheduleInMyTab(state, renderMyTab, showToast) {
   state.hubCache = state.hubCache || {};
   await refreshSiteContentsNotices(state);
@@ -222,10 +235,21 @@ export function renderHubThreeItemsView(el, state) {
       Array.isArray(cache.announcements)
     )
   );
+  const hasDutyRows = Boolean(
+    cache && (
+      (Array.isArray(cache.weeklyDutyRows) && cache.weeklyDutyRows.length) ||
+      (Array.isArray(cache.Weekly_Duties) && cache.Weekly_Duties.length)
+    )
+  );
 
-  if (!hasNoticeRows) {
-    refreshSiteContentsNotices(state).then(updated => {
-      if (updated && el.isConnected) {
+  const tasks = [];
+  if (!hasNoticeRows) tasks.push(refreshSiteContentsNotices(state));
+  if (!hasDutyRows && state?.currentIdToken) tasks.push(refreshWeeklyDutiesCache(state));
+
+  if (tasks.length) {
+    Promise.allSettled(tasks).then(results => {
+      const anyUpdated = results.some(r => r.status === 'fulfilled' && r.value);
+      if (anyUpdated && el.isConnected) {
         el.innerHTML = renderHubThreeItemsMarkup(state);
       }
     });
