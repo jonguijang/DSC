@@ -2,7 +2,52 @@
 import { ROLE_LEVEL } from '../core/config.js';
 import { callApi } from '../core/api.js';
 import { escapeHtmlAttr } from './HubNoticesModule.js';
-import { getCurrentYearWeekLabel, toYearWeekLabel } from './WeeklyDutyModule.js';
+
+function parseDateParts(input) {
+  if (!input) return null;
+  if (input instanceof Date && !Number.isNaN(input.getTime())) {
+    return { y: input.getFullYear(), m: input.getMonth() + 1, d: input.getDate() };
+  }
+  const str = String(input).trim();
+  const ymd = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (ymd) {
+    return { y: Number(ymd[1]), m: Number(ymd[2]), d: Number(ymd[3]) };
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return { y: parsed.getFullYear(), m: parsed.getMonth() + 1, d: parsed.getDate() };
+}
+
+function normalizeDateYmd(input) {
+  const p = parseDateParts(input);
+  if (!p) return '';
+  return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+}
+
+function getSabbathDateForWeek(input = new Date()) {
+  const p = parseDateParts(input);
+  if (!p) return null;
+  const date = new Date(p.y, p.m - 1, p.d);
+  const dow = date.getDay(); // 0=일 .. 6=토(안식일)
+  date.setDate(date.getDate() + (6 - dow));
+  return date;
+}
+
+export function toYearWeekLabel(dateStr) {
+  const sabbath = getSabbathDateForWeek(dateStr);
+  if (!sabbath) return '';
+  const utc = new Date(Date.UTC(sabbath.getFullYear(), sabbath.getMonth(), sabbath.getDate()));
+  const day = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const isoYear = utc.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const weekNo = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+  return `${isoYear}${String(weekNo).padStart(2, '0')}주차`;
+}
+
+export function getCurrentYearWeekLabel(now = new Date()) {
+  return toYearWeekLabel(normalizeDateYmd(now));
+}
 
 function pickTargetRow(rows, preferredWeek) {
   if (!Array.isArray(rows) || !rows.length) return {};
@@ -15,7 +60,7 @@ function pickTargetRow(rows, preferredWeek) {
   if (currentMatch) return currentMatch;
 
   return [...rows].sort((a, b) =>
-    String(b['안식일날짜'] || '').localeCompare(String(a['안식일날짜'] || ''))
+    normalizeDateYmd(b['안식일날짜']).localeCompare(normalizeDateYmd(a['안식일날짜']))
   )[0] || {};
 }
 
@@ -42,12 +87,15 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
 
   const rows = Array.isArray(state.hubCache?.weeklyDutyRows) ? state.hubCache.weeklyDutyRows : [];
   const target = pickTargetRow(rows);
-  const defaultDate = String(target['안식일날짜'] || '2027-01-02').trim();
+  const defaultDate = normalizeDateYmd(target['안식일날짜']) || normalizeDateYmd(getSabbathDateForWeek(new Date())) || '2027-01-02';
   const defaultWeek = String(target['주차구분'] || '').trim() || toYearWeekLabel(defaultDate) || getCurrentYearWeekLabel();
 
-  document.getElementById('modal-icon').textContent = '📋';
-  document.getElementById('modal-title').textContent = '금주 봉사담당자 등록·관리';
-  document.getElementById('modal-subtitle').textContent = `Weekly_Duties 시트 연동 · 현재 권한 Lv.${userLv} (${state.currentRole})`;
+  const iconEl = document.getElementById('modal-icon');
+  const titleEl = document.getElementById('modal-title');
+  const subEl = document.getElementById('modal-subtitle');
+  if (iconEl) iconEl.textContent = '📋';
+  if (titleEl) titleEl.textContent = '금주 봉사담당자 등록·관리';
+  if (subEl) subEl.textContent = `Weekly_Duties 시트 연동 · 현재 권한 Lv.${userLv} (${state.currentRole})`;
 
   body.innerHTML = `
     <form id="weekly-duty-admin-form" class="space-y-2.5 text-xs">
@@ -154,7 +202,9 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
     ];
     for (const key of fields) {
       const el = form.elements.namedItem(key);
-      if (el && row[key] !== undefined) el.value = String(row[key] || '');
+      if (el && row[key] !== undefined) {
+        el.value = key === '안식일날짜' ? normalizeDateYmd(row[key]) : String(row[key] || '');
+      }
     }
     const computed = toYearWeekLabel(dateInput?.value) || String(row['주차구분'] || '').trim();
     if (weekInput && computed) weekInput.value = computed;
@@ -171,6 +221,7 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
   form?.addEventListener('submit', async e => {
     e.preventDefault();
     const record = Object.fromEntries(new FormData(form).entries());
+    record['안식일날짜'] = normalizeDateYmd(record['안식일날짜']);
     const computedWeek = toYearWeekLabel(record['안식일날짜']) || String(record['주차구분'] || '').trim();
     record['주차구분'] = computedWeek;
     const weekKey = computedWeek;
