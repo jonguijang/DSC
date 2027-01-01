@@ -1,216 +1,245 @@
-// HubDutyAdminModule.js - Weekly Duty Admin Modal (split build)
 import { ROLE_LEVEL } from '../core/config.js';
-import { callApi } from '../core/api.js';
-import { escapeHtmlAttr } from './HubNoticesModule.js';
-import { getCurrentYearWeekLabel, toYearWeekLabel } from './WeeklyDutyModule.js';
+import { state, sanitizeMemberName } from '../core/state.js';
+import { BaseModule } from '../core/BaseModule.js';
 
-function pickTargetRow(rows, preferredWeek) {
-  if (!Array.isArray(rows) || !rows.length) return {};
-  if (preferredWeek) {
-    const exact = rows.find(r => String(r['주차구분'] || '').trim() === preferredWeek);
-    if (exact) return exact;
+function parseDateParts(input) {
+  if (!input) return null;
+  if (input instanceof Date && !Number.isNaN(input.getTime())) {
+    return { y: input.getFullYear(), m: input.getMonth() + 1, d: input.getDate() };
   }
-  const currentWeek = getCurrentYearWeekLabel();
-  const currentMatch = rows.find(r => String(r['주차구분'] || '').trim() === currentWeek);
-  if (currentMatch) return currentMatch;
-
-  return [...rows].sort((a, b) =>
-    String(b['안식일날짜'] || '').localeCompare(String(a['안식일날짜'] || ''))
-  )[0] || {};
+  const str = String(input).trim();
+  const ymd = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (ymd) {
+    return { y: Number(ymd[1]), m: Number(ymd[2]), d: Number(ymd[3]) };
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return { y: parsed.getFullYear(), m: parsed.getMonth() + 1, d: parsed.getDate() };
 }
 
-export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast) {
-  const userLv = ROLE_LEVEL[state.currentRole] || 1;
-  if (userLv < 3) {
-    showToast?.('🔒 봉사담당자 등록·수정은 리더(Lv.3) 이상만 가능합니다.');
-    return;
+export function normalizeDateYmd(input) {
+  const p = parseDateParts(input);
+  if (!p) return '';
+  return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+}
+
+/**
+ * 기준일(또는 안식일날짜)이 속한 '일요일 ~ 안식일(토요일)' 구간의 안식일 날짜를 반환합니다.
+ * 예: 2026-12-27 ~ 2027-01-02 -> 2027-01-02
+ *     2027-01-03 ~ 2027-01-09 -> 2027-01-09
+ */
+export function getSabbathDateForWeek(input = new Date()) {
+  const p = parseDateParts(input);
+  if (!p) return null;
+  const date = new Date(p.y, p.m - 1, p.d);
+  const dow = date.getDay(); // 0=일, 1=월, ..., 6=토(안식일)
+  const diffToSabbath = 6 - dow;
+  date.setDate(date.getDate() + diffToSabbath);
+  return date;
+}
+
+export function formatKoreanSabbathDate(input = new Date()) {
+  const sabbath = getSabbathDateForWeek(input);
+  if (!sabbath) return '';
+  return `${sabbath.getFullYear()}년${sabbath.getMonth() + 1}월${sabbath.getDate()}일(안)`;
+}
+
+export function toYearWeekLabel(dateStr) {
+  const sabbath = getSabbathDateForWeek(dateStr);
+  if (!sabbath) return '';
+  const utc = new Date(Date.UTC(sabbath.getFullYear(), sabbath.getMonth(), sabbath.getDate()));
+  const day = utc.getUTCDay() || 7; // Mon=1 .. Sun=7
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const isoYear = utc.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const weekNo = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+  return `${isoYear}${String(weekNo).padStart(2, '0')}주차`;
+}
+
+export function getCurrentYearWeekLabel(now = new Date()) {
+  return toYearWeekLabel(normalizeDateYmd(now));
+}
+
+export function pickCurrentWeekDutyRow(rows = [], now = new Date()) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const targetSabbathYmd = normalizeDateYmd(getSabbathDateForWeek(now));
+  const targetWeek = getCurrentYearWeekLabel(now);
+
+  const bySabbath = rows.find(
+    r => normalizeDateYmd(getSabbathDateForWeek(r['안식일날짜'])) === targetSabbathYmd
+  );
+  if (bySabbath) return bySabbath;
+
+  const byWeek = rows.find(r => String(r['주차구분'] || '').trim() === targetWeek);
+  if (byWeek) return byWeek;
+
+  return [...rows].sort((a, b) =>
+    normalizeDateYmd(b['안식일날짜']).localeCompare(normalizeDateYmd(a['안식일날짜']))
+  )[0] || null;
+}
+
+function normalizeDutyRowsFromSheet(sheetRows) {
+  const out = [];
+  for (const r of sheetRows) {
+    const sabbathText = formatKoreanSabbathDate(r['안식일날짜'] || new Date());
+    const week =
+      String(r['주차구분'] || '').trim() ||
+      toYearWeekLabel(r['안식일날짜']) ||
+      getCurrentYearWeekLabel();
+    const weekLabel = sabbathText ? `${week} · ${sabbathText}` : week;
+
+    const worship = [
+      r['대예배사회'] && `사회:${r['대예배사회']}`,
+      r['대표기도'] && `기도:${r['대표기도']}`,
+      r['설교자'] && `설교:${r['설교자']}`,
+      r['설교특창'] && `특창:${r['설교특창']}`,
+      r['눈높이설교'] && `눈높이:${r['눈높이설교']}`
+    ].filter(Boolean).join(' / ');
+
+    const officers = [
+      r['시무장로'] && `장로:${r['시무장로']}`,
+      r['시무집사'] && `집사:${r['시무집사']}`
+    ].filter(Boolean).join(' / ');
+
+    const service = [
+      r['식사당번'] && `식사:${r['식사당번']}`,
+      r['설거지담당'] && `설거지:${r['설거지담당']}`,
+      r['주차담당'] && `주차:${r['주차담당']}`
+    ].filter(Boolean).join(' / ');
+
+    const sabbathSchool = [
+      r['안교인도'] && `인도:${r['안교인도']}`,
+      r['안교기도'] && `기도:${r['안교기도']}`
+    ].filter(Boolean).join(' / ');
+
+    if (worship) out.push({ week, sabbathText, period: weekLabel, role: '대예배 · 설교', member: worship });
+    if (sabbathSchool) out.push({ week, sabbathText, period: weekLabel, role: '안식일학교', member: sabbathSchool });
+    if (officers) out.push({ week, sabbathText, period: weekLabel, role: '시무장로 · 시무집사', member: officers });
+    if (service) out.push({ week, sabbathText, period: weekLabel, role: '식사 · 설거지 · 주차', member: service });
+  }
+  return out;
+}
+
+export class WeeklyDutyModule extends BaseModule {
+  constructor(opts = {}) {
+    super({
+      menuId: opts.menuId || 'WEEKLY_DUTY',
+      title: opts.title || '년도주차별 담당표',
+      minRole: opts.minRole ?? 2,
+      viewMode: opts.viewMode,
+      container: opts.container
+    });
   }
 
-  const modal = document.getElementById('service-modal');
-  const body = document.getElementById('modal-body');
-  if (!modal || !body) return;
+  async fetchData() {
+    const currentWeek = getCurrentYearWeekLabel();
+    const currentSabbath = formatKoreanSabbathDate(new Date());
+    const sheetRows = Array.isArray(state.hubCache?.weeklyDutyRows)
+      ? state.hubCache.weeklyDutyRows
+      : [];
 
-  if (state.currentIdToken) {
-    try {
-      const res = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
-      if (res && res.ok && Array.isArray(res.rows)) {
-        state.hubCache = state.hubCache || {};
-        state.hubCache.weeklyDutyRows = res.rows;
-      }
-    } catch (e) {}
-  }
-
-  const rows = Array.isArray(state.hubCache?.weeklyDutyRows) ? state.hubCache.weeklyDutyRows : [];
-  const target = pickTargetRow(rows);
-  const defaultDate = String(target['안식일날짜'] || '2027-01-02').trim();
-  const defaultWeek = String(target['주차구분'] || '').trim() || toYearWeekLabel(defaultDate) || getCurrentYearWeekLabel();
-
-  document.getElementById('modal-icon').textContent = '📋';
-  document.getElementById('modal-title').textContent = '금주 봉사담당자 등록·관리';
-  document.getElementById('modal-subtitle').textContent = `Weekly_Duties 시트 연동 · 현재 권한 Lv.${userLv} (${state.currentRole})`;
-
-  body.innerHTML = `
-    <form id="weekly-duty-admin-form" class="space-y-2.5 text-xs">
-      <div class="grid grid-cols-2 gap-2">
-        <div>
-          <label class="block font-bold mb-1">주차구분 (자동계산)</label>
-          <input type="text" name="주차구분" value="${escapeHtmlAttr(defaultWeek)}" readonly required
-            list="year-week-options"
-            class="w-full px-2.5 py-2 rounded-xl border bg-slate-100 dark:bg-slate-900 dark:border-slate-700 font-semibold" />
-          <datalist id="year-week-options">
-            ${rows.map(r => `<option value="${escapeHtmlAttr(String(r['주차구분'] || '').trim())}"></option>`).join('')}
-          </datalist>
-        </div>
-        <div>
-          <label class="block font-bold mb-1">안식일날짜</label>
-          <input type="date" name="안식일날짜" value="${escapeHtmlAttr(defaultDate)}" required
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
-          <label class="block font-bold mb-1">대예배 사회</label>
-          <input name="대예배사회" value="${escapeHtmlAttr(target['대예배사회'] || '')}" placeholder="예: 김형식 장로"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">대표 기도</label>
-          <input name="대표기도" value="${escapeHtmlAttr(target['대표기도'] || '')}" placeholder="예: 전용수 장로"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">설교자</label>
-          <input name="설교자" value="${escapeHtmlAttr(target['설교자'] || '')}" placeholder="예: 임영운 목사"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">시무장로</label>
-          <input name="시무장로" value="${escapeHtmlAttr(target['시무장로'] || '')}" placeholder="예: 김형식 장로"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">시무집사</label>
-          <input name="시무집사" value="${escapeHtmlAttr(target['시무집사'] || '')}" placeholder="예: 황정순집사·조성례 집사"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">식사당번</label>
-          <input name="식사당번" value="${escapeHtmlAttr(target['식사당번'] || '')}" placeholder="예: 1조 (강희자,황정순)"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">설거지담당</label>
-          <input name="설거지담당" value="${escapeHtmlAttr(target['설거지담당'] || '')}" placeholder="예: 임환희 김영서"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">주차담당</label>
-          <input name="주차담당" value="${escapeHtmlAttr(target['주차담당'] || '')}" placeholder="예: 원남식 장로"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">안교인도</label>
-          <input name="안교인도" value="${escapeHtmlAttr(target['안교인도'] || '')}" placeholder="예: 사광균"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">안교기도</label>
-          <input name="안교기도" value="${escapeHtmlAttr(target['안교기도'] || '')}" placeholder="예: 전용수"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">설교특창</label>
-          <input name="설교특창" value="${escapeHtmlAttr(target['설교특창'] || '')}" placeholder="예: 찬양대"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-        <div>
-          <label class="block font-bold mb-1">눈높이설교</label>
-          <input name="눈높이설교" value="${escapeHtmlAttr(target['눈높이설교'] || '')}" placeholder="예: 윤선근"
-            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-        </div>
-      </div>
-      <div>
-        <label class="block font-bold mb-1">비고</label>
-        <input name="비고" value="${escapeHtmlAttr(target['비고'] || '')}" placeholder="특이사항 (선택)"
-          class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
-      </div>
-      <button type="submit" class="w-full py-2.5 rounded-xl bg-navy dark:bg-gold text-white dark:text-navyDark font-bold">
-        봉사담당자 저장하기
-      </button>
-    </form>`;
-
-  modal.classList.remove('hidden');
-
-  const form = document.getElementById('weekly-duty-admin-form');
-  const dateInput = form?.querySelector('input[name="안식일날짜"]');
-  const weekInput = form?.querySelector('input[name="주차구분"]');
-
-  const applyRowToForm = row => {
-    if (!form || !row) return;
-    const fields = [
-      '안식일날짜', '대예배사회', '대표기도', '설교자',
-      '시무장로', '시무집사', '식사당번', '설거지담당', '주차담당',
-      '안교인도', '안교기도', '설교특창', '눈높이설교', '비고'
-    ];
-    for (const key of fields) {
-      const el = form.elements.namedItem(key);
-      if (el && row[key] !== undefined) el.value = String(row[key] || '');
-    }
-    const computed = toYearWeekLabel(dateInput?.value) || String(row['주차구분'] || '').trim();
-    if (weekInput && computed) weekInput.value = computed;
-  };
-
-  dateInput?.addEventListener('change', () => {
-    const computed = toYearWeekLabel(dateInput.value);
-    if (!computed || !weekInput) return;
-    weekInput.value = computed;
-    const matched = rows.find(r => String(r['주차구분'] || '').trim() === computed);
-    if (matched) applyRowToForm(matched);
-  });
-
-  form?.addEventListener('submit', async e => {
-    e.preventDefault();
-    const record = Object.fromEntries(new FormData(form).entries());
-    const computedWeek = toYearWeekLabel(record['안식일날짜']) || String(record['주차구분'] || '').trim();
-    record['주차구분'] = computedWeek;
-    const weekKey = computedWeek;
-
-    if (!state.currentIdToken) {
-      state.hubCache = state.hubCache || {};
-      const nextRows = Array.isArray(state.hubCache.weeklyDutyRows) ? [...state.hubCache.weeklyDutyRows] : [];
-      const idx = nextRows.findIndex(r => String(r['주차구분'] || '').trim() === weekKey);
-      if (idx >= 0) nextRows[idx] = { ...nextRows[idx], ...record };
-      else nextRows.push(record);
-      state.hubCache.weeklyDutyRows = nextRows;
-      showToast?.(`✅ [미리보기] ${weekKey} 봉사담당자 정보가 반영되었습니다.`);
-      modal.classList.add('hidden');
-      refreshCallback?.();
-      return;
-    }
-
-    const existsInSheet = rows.some(r => String(r['주차구분'] || '').trim() === weekKey);
-    const res = existsInSheet
-      ? await callApi('updateRow', {
-          sheetName: 'Weekly_Duties',
-          keyField: '주차구분',
-          keyValue: weekKey,
-          updates: record
-        })
-      : await callApi('insertRow', {
-          sheetName: 'Weekly_Duties',
-          record
-        });
-
-    if (res && res.ok) {
-      const q = await callApi('querySheet', { sheetName: 'Weekly_Duties' });
-      if (q && q.ok && Array.isArray(q.rows)) {
-        state.hubCache.weeklyDutyRows = q.rows;
-      }
-      showToast?.(`✅ Weekly_Duties (${weekKey})에 저장되었습니다.`);
-      modal.classList.add('hidden');
-      refreshCallback?.();
+    let rows = [];
+    if (sheetRows.length) {
+      rows = normalizeDutyRowsFromSheet(sheetRows);
+    } else if (Array.isArray(state.hubCache?.duties) && state.hubCache.duties.length) {
+      rows = state.hubCache.duties.map(r => {
+        const week = String(r['주차구분'] || r.week || r.period || currentWeek).trim();
+        return {
+          week,
+          sabbathText: currentSabbath,
+          period: `${week} · ${currentSabbath}`,
+          role: r.role || '담당 영역',
+          member: r.member || ''
+        };
+      });
     } else {
-      alert('저장 실패: ' + ((res && res.error) || '권한을 확인해 주세요.'));
+      rows = [
+        { week: currentWeek, sabbathText: currentSabbath, period: `${currentWeek} · ${currentSabbath}`, role: '대예배 · 설교', member: '안식일 순서자' },
+        { week: currentWeek, sabbathText: currentSabbath, period: `${currentWeek} · ${currentSabbath}`, role: '시무장로 · 시무집사', member: '당번 장로·집사' },
+        { week: currentWeek, sabbathText: currentSabbath, period: `${currentWeek} · ${currentSabbath}`, role: '식사 · 설거지 · 주차', member: '애찬·주차 봉사조' }
+      ];
     }
-  });
+
+    return rows.map(r => ({
+      week: r.week || currentWeek,
+      sabbathText: r.sabbathText || currentSabbath,
+      period: r.period || `${r.week || currentWeek} · ${currentSabbath}`,
+      role: r.role || '담당 영역',
+      member: sanitizeMemberName(r.member)
+    }));
+  }
+
+  renderBlocked() {
+    const sabbathText = formatKoreanSabbathDate(new Date());
+    return `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-bold text-base text-navy dark:text-white">📋 금주봉사담당자 : ${sabbathText}</h2>
+        <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300">
+          실명 보호 차단중
+        </span>
+      </div>
+      <div class="p-4 rounded-xl bg-skyBg/70 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-2">
+        <p class="text-xs sm:text-sm font-semibold text-navy dark:text-gold">
+          외부인(비로그인) 접근 시 성도 실명 노출이 원천 차단됩니다.
+        </p>
+        <p class="text-xs text-gray-600 dark:text-slate-300">
+          예배·시무·식사·설거지·주차 담당표 상세 열람은 다산교회 성도 계정 로그인 후 이용하실 수 있습니다.
+        </p>
+      </div>`;
+  }
+
+  renderDesktop(rows) {
+    const sabbathText = formatKoreanSabbathDate(new Date());
+    const hasVerifiedSession = Boolean(state.currentIdToken) && ROLE_LEVEL[state.currentRole] >= 2;
+    return `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-bold text-base text-navy dark:text-white">📋 금주봉사담당자 : ${sabbathText} (PC_DETAIL)</h2>
+        <span class="text-[11px] px-2 py-0.5 rounded ${hasVerifiedSession ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'} font-semibold">
+          ${hasVerifiedSession ? '실명 열람 인증됨' : '미인증: 성명 마스킹 적용'}
+        </span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs border-collapse">
+          <thead>
+            <tr class="bg-skyBg dark:bg-slate-800 text-navy dark:text-slate-200 border-b border-gray-200 dark:border-slate-700">
+              <th class="p-2.5 text-left font-bold">주차구분</th>
+              <th class="p-2.5 text-left font-bold">담당 영역 (예배·안교·시무·식사·설거지·주차)</th>
+              <th class="p-2.5 text-left font-bold">담당자</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr class="border-b border-gray-100 dark:border-slate-800 last:border-none">
+                <td class="p-2.5 font-semibold text-navy dark:text-gold whitespace-nowrap">${r.period}</td>
+                <td class="p-2.5 text-gray-700 dark:text-slate-300">${r.role}</td>
+                <td class="p-2.5 font-medium text-gray-900 dark:text-slate-100">${r.member}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  renderMobile(rows) {
+    const currentWeek = getCurrentYearWeekLabel();
+    const sabbathText = formatKoreanSabbathDate(new Date());
+    const targetWeek = rows.some(r => r.week === currentWeek)
+      ? currentWeek
+      : (rows[0]?.week || currentWeek);
+    const weekRows = rows.filter(r => r.week === targetWeek).slice(0, 4);
+
+    return `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-bold text-sm text-navy dark:text-white">📋 금주봉사담당자 : ${sabbathText} (${targetWeek})</h2>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-skyBg dark:bg-slate-800 text-navy dark:text-gold">간략뷰</span>
+      </div>
+      <div class="space-y-2">
+        ${weekRows.map(r => `
+          <div class="p-3 rounded-xl bg-skyBg/70 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 flex items-center justify-between gap-2">
+            <div class="text-xs font-bold text-navy dark:text-slate-100">${r.role}</div>
+            <div class="text-xs text-gray-600 dark:text-slate-300 text-right">${r.member}</div>
+          </div>
+        `).join('')}
+      </div>`;
+  }
 }
