@@ -312,24 +312,43 @@ export async function openScheduleLeadersModal(state, eventIndex = 0) {
 }
 
 export function getWeeklySabbathDutyList(hubCache, refDate = new Date()) {
+  const refYmd = toDutyYmd(refDate);
   const targetWeek = toDutyYearWeek(refDate);
-  const targetSabbathYmd = toDutyYmd(getDutySabbathDate(refDate));
-  const fallbackLabel = formatDutySabbathLabel(refDate);
+  const targetSabbathDate = getDutySabbathDate(refDate);
+  const targetSabbathYmd = toDutyYmd(targetSabbathDate);
+  const fallbackLabel = formatDutySabbathLabel(targetSabbathDate || refDate);
 
   const rawRows = [
     ...(Array.isArray(hubCache?.weeklyDutyRows) ? hubCache.weeklyDutyRows : []),
     ...(Array.isArray(hubCache?.Weekly_Duties) ? hubCache.Weekly_Duties : [])
   ];
-  const rows = [...rawRows].reverse();
+
+  // 오늘(refYmd) 이상인 가장 가까운 안식일 행 우선 선택 (일~안식일 기준 미래/돌아오는 안식일 표시)
+  const normalizedRows = rawRows
+    .map((r, idx) => ({
+      row: r,
+      idx,
+      week: String(r['주차구분'] || '').trim(),
+      sabbathYmd: toDutyYmd(getDutySabbathDate(r['안식일날짜'])),
+      rawYmd: toDutyYmd(r['안식일날짜'])
+    }))
+    .filter(item => item.rawYmd || item.week);
+
+  const upcomingRows = normalizedRows
+    .filter(item => (item.rawYmd || item.sabbathYmd) >= refYmd)
+    .sort((a, b) =>
+      (a.rawYmd || a.sabbathYmd).localeCompare(b.rawYmd || b.sabbathYmd) || (b.idx - a.idx)
+    );
 
   const matchedRow =
-    rows.find(r => String(r['주차구분'] || '').trim() === targetWeek) ||
-    rows.find(r => toDutyYmd(getDutySabbathDate(r['안식일날짜'])) === targetSabbathYmd) ||
-    rows.find(r => String(r['주차구분'] || '').trim() === '이번주') ||
+    upcomingRows[0]?.row ||
+    [...normalizedRows].reverse().find(item => item.sabbathYmd === targetSabbathYmd)?.row ||
+    [...normalizedRows].reverse().find(item => item.week === targetWeek)?.row ||
+    [...normalizedRows].reverse().find(item => item.week === '이번주')?.row ||
     null;
 
   if (matchedRow) {
-    const rowDate = matchedRow['안식일날짜'] || refDate;
+    const rowDate = matchedRow['안식일날짜'] || targetSabbathDate || refDate;
     const sabbathLabel = formatDutySabbathLabel(rowDate) || fallbackLabel;
 
     const sabbathSchool = [
