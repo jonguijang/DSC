@@ -2,6 +2,22 @@
 import { ROLE_LEVEL } from '../core/config.js';
 import { callApi } from '../core/api.js';
 import { escapeHtmlAttr } from './HubNoticesModule.js';
+import { getCurrentYearWeekLabel, toYearWeekLabel } from './WeeklyDutyModule.js';
+
+function pickTargetRow(rows, preferredWeek) {
+  if (!Array.isArray(rows) || !rows.length) return {};
+  if (preferredWeek) {
+    const exact = rows.find(r => String(r['주차구분'] || '').trim() === preferredWeek);
+    if (exact) return exact;
+  }
+  const currentWeek = getCurrentYearWeekLabel();
+  const currentMatch = rows.find(r => String(r['주차구분'] || '').trim() === currentWeek);
+  if (currentMatch) return currentMatch;
+
+  return [...rows].sort((a, b) =>
+    String(b['안식일날짜'] || '').localeCompare(String(a['안식일날짜'] || ''))
+  )[0] || {};
+}
 
 export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast) {
   const userLv = ROLE_LEVEL[state.currentRole] || 1;
@@ -25,7 +41,9 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
   }
 
   const rows = Array.isArray(state.hubCache?.weeklyDutyRows) ? state.hubCache.weeklyDutyRows : [];
-  const target = rows.find(r => String(r['주차구분'] || '').trim() === '이번주') || rows[0] || {};
+  const target = pickTargetRow(rows);
+  const defaultDate = String(target['안식일날짜'] || '2027-01-02').trim();
+  const defaultWeek = String(target['주차구분'] || '').trim() || toYearWeekLabel(defaultDate) || getCurrentYearWeekLabel();
 
   document.getElementById('modal-icon').textContent = '📋';
   document.getElementById('modal-title').textContent = '금주 봉사담당자 등록·관리';
@@ -35,57 +53,79 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
     <form id="weekly-duty-admin-form" class="space-y-2.5 text-xs">
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="block font-bold mb-1">주차구분</label>
-          <select name="주차구분" class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700">
-            <option value="이번주" ${String(target['주차구분'] || '이번주') === '이번주' ? 'selected' : ''}>이번주</option>
-            <option value="다음주" ${String(target['주차구분'] || '') === '다음주' ? 'selected' : ''}>다음주</option>
-          </select>
+          <label class="block font-bold mb-1">주차구분 (자동계산)</label>
+          <input type="text" name="주차구분" value="${escapeHtmlAttr(defaultWeek)}" readonly required
+            list="year-week-options"
+            class="w-full px-2.5 py-2 rounded-xl border bg-slate-100 dark:bg-slate-900 dark:border-slate-700 font-semibold" />
+          <datalist id="year-week-options">
+            ${rows.map(r => `<option value="${escapeHtmlAttr(String(r['주차구분'] || '').trim())}"></option>`).join('')}
+          </datalist>
         </div>
         <div>
           <label class="block font-bold mb-1">안식일날짜</label>
-          <input type="date" name="안식일날짜" value="${escapeHtmlAttr(target['안식일날짜'] || '2026-12-05')}" required
+          <input type="date" name="안식일날짜" value="${escapeHtmlAttr(defaultDate)}" required
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
           <label class="block font-bold mb-1">대예배 사회</label>
-          <input name="대예배사회" value="${escapeHtmlAttr(target['대예배사회'] || '')}" placeholder="예: 김OO 장로"
+          <input name="대예배사회" value="${escapeHtmlAttr(target['대예배사회'] || '')}" placeholder="예: 김형식 장로"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">대표 기도</label>
-          <input name="대표기도" value="${escapeHtmlAttr(target['대표기도'] || '')}" placeholder="예: 이OO 집사"
+          <input name="대표기도" value="${escapeHtmlAttr(target['대표기도'] || '')}" placeholder="예: 전용수 장로"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">설교자</label>
-          <input name="설교자" value="${escapeHtmlAttr(target['설교자'] || '')}" placeholder="예: 임영운 담임목사"
+          <input name="설교자" value="${escapeHtmlAttr(target['설교자'] || '')}" placeholder="예: 임영운 목사"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">시무장로</label>
-          <input name="시무장로" value="${escapeHtmlAttr(target['시무장로'] || '')}" placeholder="예: 박OO 장로"
+          <input name="시무장로" value="${escapeHtmlAttr(target['시무장로'] || '')}" placeholder="예: 김형식 장로"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">시무집사</label>
-          <input name="시무집사" value="${escapeHtmlAttr(target['시무집사'] || '')}" placeholder="예: 최OO·정OO 집사"
+          <input name="시무집사" value="${escapeHtmlAttr(target['시무집사'] || '')}" placeholder="예: 황정순집사·조성례 집사"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">식사당번</label>
-          <input name="식사당번" value="${escapeHtmlAttr(target['식사당번'] || '')}" placeholder="예: 구은정, 정미순"
+          <input name="식사당번" value="${escapeHtmlAttr(target['식사당번'] || '')}" placeholder="예: 1조 (강희자,황정순)"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">설거지담당</label>
-          <input name="설거지담당" value="${escapeHtmlAttr(target['설거지담당'] || '')}" placeholder="예: 강희철, 윤선근"
+          <input name="설거지담당" value="${escapeHtmlAttr(target['설거지담당'] || '')}" placeholder="예: 임환희 김영서"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
         <div>
           <label class="block font-bold mb-1">주차담당</label>
-          <input name="주차담당" value="${escapeHtmlAttr(target['주차담당'] || '')}" placeholder="예: 서OO·임OO 집사"
+          <input name="주차담당" value="${escapeHtmlAttr(target['주차담당'] || '')}" placeholder="예: 원남식 장로"
+            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
+        </div>
+        <div>
+          <label class="block font-bold mb-1">안교인도</label>
+          <input name="안교인도" value="${escapeHtmlAttr(target['안교인도'] || '')}" placeholder="예: 사광균"
+            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
+        </div>
+        <div>
+          <label class="block font-bold mb-1">안교기도</label>
+          <input name="안교기도" value="${escapeHtmlAttr(target['안교기도'] || '')}" placeholder="예: 전용수"
+            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
+        </div>
+        <div>
+          <label class="block font-bold mb-1">설교특창</label>
+          <input name="설교특창" value="${escapeHtmlAttr(target['설교특창'] || '')}" placeholder="예: 찬양대"
+            class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
+        </div>
+        <div>
+          <label class="block font-bold mb-1">눈높이설교</label>
+          <input name="눈높이설교" value="${escapeHtmlAttr(target['눈높이설교'] || '')}" placeholder="예: 윤선근"
             class="w-full px-2.5 py-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700" />
         </div>
       </div>
@@ -102,10 +142,38 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
   modal.classList.remove('hidden');
 
   const form = document.getElementById('weekly-duty-admin-form');
+  const dateInput = form?.querySelector('input[name="안식일날짜"]');
+  const weekInput = form?.querySelector('input[name="주차구분"]');
+
+  const applyRowToForm = row => {
+    if (!form || !row) return;
+    const fields = [
+      '안식일날짜', '대예배사회', '대표기도', '설교자',
+      '시무장로', '시무집사', '식사당번', '설거지담당', '주차담당',
+      '안교인도', '안교기도', '설교특창', '눈높이설교', '비고'
+    ];
+    for (const key of fields) {
+      const el = form.elements.namedItem(key);
+      if (el && row[key] !== undefined) el.value = String(row[key] || '');
+    }
+    const computed = toYearWeekLabel(dateInput?.value) || String(row['주차구분'] || '').trim();
+    if (weekInput && computed) weekInput.value = computed;
+  };
+
+  dateInput?.addEventListener('change', () => {
+    const computed = toYearWeekLabel(dateInput.value);
+    if (!computed || !weekInput) return;
+    weekInput.value = computed;
+    const matched = rows.find(r => String(r['주차구분'] || '').trim() === computed);
+    if (matched) applyRowToForm(matched);
+  });
+
   form?.addEventListener('submit', async e => {
     e.preventDefault();
     const record = Object.fromEntries(new FormData(form).entries());
-    const weekKey = String(record['주차구분'] || '이번주').trim();
+    const computedWeek = toYearWeekLabel(record['안식일날짜']) || String(record['주차구분'] || '').trim();
+    record['주차구분'] = computedWeek;
+    const weekKey = computedWeek;
 
     if (!state.currentIdToken) {
       state.hubCache = state.hubCache || {};
@@ -114,7 +182,7 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
       if (idx >= 0) nextRows[idx] = { ...nextRows[idx], ...record };
       else nextRows.push(record);
       state.hubCache.weeklyDutyRows = nextRows;
-      showToast?.('✅ [미리보기] 봉사담당자 정보가 반영되었습니다.');
+      showToast?.(`✅ [미리보기] ${weekKey} 봉사담당자 정보가 반영되었습니다.`);
       modal.classList.add('hidden');
       refreshCallback?.();
       return;
@@ -138,7 +206,7 @@ export async function openWeeklyDutyAdminModal(state, refreshCallback, showToast
       if (q && q.ok && Array.isArray(q.rows)) {
         state.hubCache.weeklyDutyRows = q.rows;
       }
-      showToast?.('✅ Weekly_Duties에 저장되었습니다.');
+      showToast?.(`✅ Weekly_Duties (${weekKey})에 저장되었습니다.`);
       modal.classList.add('hidden');
       refreshCallback?.();
     } else {
